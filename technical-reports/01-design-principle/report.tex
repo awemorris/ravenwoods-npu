@@ -17,6 +17,8 @@
 \setlength{\parskip}{0.45em}\setlength{\parindent}{0pt}
 \makeatletter\def\@listi{\leftmargin\leftmargini\topsep2pt\parsep1pt\itemsep2pt}\let\@listI\@listi\makeatother
 \newcommand{\file}[1]{\texttt{#1}}
+\newcommand{\qed}{\hfill$\square$}
+\newenvironment{thm}[1]{\begin{quote}\textbf{#1.}\itshape\ }{\end{quote}}
 \title{Design Principles\\[2mm]\large Ravenwoods NPU Technical Report 01}
 \author{Awe Morris}
 \date{December 2026}
@@ -120,7 +122,7 @@ B\sum_{i=j}^{k}O_i\ \le\ P\Bigl(\sum_{i=j}^{k}W_i+S\Bigr).
 \end{equation}
 \end{quote}
 
-It can be read as follows.
+The proof is in Appendix~\ref{sec:theorems}. The condition can be read as follows.
 
 \begin{itemize}
 \item With $S=0$, the single most demanding operation decides. If there is attention, which uses no weights, no array is fast enough.
@@ -139,7 +141,7 @@ A real loader stops reading when the FIFO is full. The DRAM pauses for refresh, 
 \item If the memory keeps a promise of the form ``at least this rate, with at most this delay'', then the FIFO size that is needed and \textbf{an upper limit for the time of a frame} can be calculated (Theorems~9 and~10).
 \end{itemize}
 
-The formulas and their assumptions are listed in \file{../theorems/sizing-proof.md}, and the program \file{../theorems/checks/sizing.py} evaluates them.
+All theorems, with their assumptions and proofs, are in Appendix~\ref{sec:theorems}. The program \file{sizing.py} in \file{../theorems/checks/} evaluates the formulas.
 
 \subsection{Why the columns are limited}
 
@@ -406,4 +408,6 @@ The next step is to repeat the comparison of Section~\ref{sec:check} on an FPGA 
 \bibitem{alpamayo} NVIDIA. Running AV Reasoning Models Within Onboard Compute and Latency Limits. Technical blog, November 2026. \url{https://developer.nvidia.com/blog/running-av-reasoning-models-within-onboard-compute-and-latency-limits}
 \bibitem{vlachar} Vishwanathan et al. Characterizing VLA Models. 2026. \href{https://arxiv.org/abs/2603.02271}{arXiv:2603.02271}
 \end{thebibliography}
+
+\input{theorems}
 \end{document}
