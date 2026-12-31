@@ -26,7 +26,7 @@
 \maketitle
 
 \begin{abstract}\noindent
-The Ravenwoods NPU is a small, inexpensive accelerator that runs a trained Transformer and finishes every frame within a fixed time. This report describes the principles by which its size and structure are derived from the deadline of a frame. The central conditions are proved, and the proofs are checked with Lean~4. An RTL implementation runs small jobs from beginning to end in simulation, and its output agrees with the reference calculation in every byte. Nothing has been measured on an FPGA yet. In theory, an NPU with this structure can be built, and the implementation is in progress.
+The Ravenwoods NPU is a small, inexpensive accelerator that runs a trained Transformer and finishes every frame within a fixed time. The weights are streamed from DRAM at a steady rate, so every layer has an allotted time, and the number of arithmetic units and the clock are chosen so that every layer finishes within it. This report describes how the size and structure of the NPU follow from this principle and from the deadline of a frame. The central conditions are proved, and the proofs are checked with Lean~4. An RTL implementation runs small jobs from beginning to end in simulation, and its output agrees with the reference calculation in every byte. Nothing has been measured on an FPGA yet. In theory, an NPU with this structure can be built, and the implementation is in progress.
 \end{abstract}
 
 \emph{About this report.} It is written in the manner of the technical reports of Japanese research meetings (\emph{kenkyukai}), where work in progress is presented before it becomes a paper, in order to receive advice. It has not been peer reviewed. Comments are welcome, in particular on the points in Section~\ref{sec:open}.
@@ -49,9 +49,107 @@ The design proceeds in this order:
 
 The workload is a Transformer that is evaluated once per frame, with batch size one and an order of operations that is known in advance. The weights are used as they were trained. No new quantization is required.
 
+\section{The basic principle: a stream of weights and an allotted time for every layer}
+\label{sec:principle}
+
+\subsection{Overview}
+
+\begin{quote}
+\textbf{The weights of the model are one stream that flows from DRAM at a steady rate, once per frame. The stream gives every layer an allotted time. The performance of the array, that is, the number of arithmetic units and the clock, is chosen so that every layer finishes within its allotted time.}
+\end{quote}
+
+In a conventional accelerator the arithmetic comes first. One builds as many units as possible and then tries to supply them with data. Here the order is reversed. The deadline fixes the rate of the stream, the stream fixes the timetable of the layers, and the timetable fixes the arithmetic (Fig.~\ref{fig:timetable}). Arithmetic beyond that would only wait for weights, and arithmetic below that would miss the deadline.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[font=\small,>=Stealth,x=1.12cm,y=1cm]
+\node[left] at (0,1.55) {weights};
+\node[left] at (0,0.45) {array};
+\foreach \a/\b/\t/\c in {0/3/{$Q,K,V$}/blue!18,3/4/{out}/blue!30,4/8/{MLP 1}/blue!18,8/12/{MLP 2}/blue!30}{
+  \draw[fill=\c] (\a,1.2) rectangle (\b,1.9); \node at ({(\a+\b)/2},1.55) {\t};}
+\foreach \a/\b/\t/\c in {0/3/{$Q,K,V$}/red!15,3/3.55/{att.}/gray!35,3.55/4.4/{out}/red!28,4.4/8/{MLP 1}/red!15,8/12/{MLP 2}/red!28}{
+  \draw[fill=\c] (\a,0.1) rectangle (\b,0.8); \node at ({(\a+\b)/2},0.45) {\t};}
+\foreach \x in {0,3,4,8,12} \draw[dashed,gray] (\x,-0.15) -- (\x,2.25);
+\draw[<->] (4,2.1) -- node[above] {allotted time $t_i=W_i/B$} (8,2.1);
+\draw[->] (0,-0.15) -- (12.4,-0.15) node[below left] {time};
+\end{tikzpicture}
+\caption{The timetable of one Transformer block (schematic). Above: the stream, in which the length of each part is proportional to its weights. Below: the work of the array. Attention has no weights and therefore no time of its own; the array falls behind the stream, the FIFO holds the weights that arrive meanwhile, and the array catches up in the layers that follow.}
+\label{fig:timetable}
+\end{figure}
+
+\subsection{From the deadline to the timetable}
+
+Let layer $i$ have $W_i$ weights, let the model have $W=\sum_iW_i$, and let one frame have the time $L$. With batch size one, every weight is needed once per frame. If the stream flows without a pause, its rate and the time that belongs to layer $i$ are
+\begin{equation}
+B=\frac WL,\qquad t_i=\frac{W_i}{B}=L\,\frac{W_i}{W}.
+\label{eq:slot}
+\end{equation}
+The allotted times add up to exactly $L$. They are known before the run, because they depend only on the model and the deadline. If the DRAM can promise more than $W/L$, the timetable becomes shorter and a reserve remains at the end of the frame. If it cannot promise $W/L$, no amount of arithmetic can meet the deadline.
+
+The rate is steady because the bandwidth of the DRAM is the scarce resource. A moment in which it does not deliver cannot be recovered, and a machine that needs weights in bursts would have to pay for a memory as fast as the largest burst.
+
+\subsection{From the timetable to the performance}
+
+Layer $i$ needs $O_i$ multiply-accumulate operations (MACs). To finish within $t_i$, the array has to provide the performance
+\begin{equation}
+P\ \ge\ \frac{O_i}{t_i}\ =\ B\,\frac{O_i}{W_i}\qquad\text{for every layer }i\text{ with weights.}
+\label{eq:layer}
+\end{equation}
+The most demanding layer decides, and not the sum over the frame.
+
+For a matrix product with weights, every weight is multiplied with every one of the $T$ tokens, so $O_i=T\,W_i$ and \eqref{eq:layer} becomes
+\begin{equation}
+P\ \ge\ T\,B .
+\label{eq:tb}
+\end{equation}
+The size of the layer cancels. A large layer has more work, but in the same proportion more time. \textbf{All layers with weights therefore ask for the same performance}, and one array can be exactly right for all of them.
+
+\subsection{From the performance to the number of units and the clock}
+
+An array with $R$ rows and $C$ columns at the clock $f$ provides $P=R\,C\,f$. The two factors in \eqref{eq:tb} belong to different parts of it. The array has to take in the stream, $C f\ge B$, and has to apply each weight to all tokens, $R\ge T$. The same performance can be reached with more units at a low clock or with fewer units at a high clock. With fewer rows than tokens, the weights pass through the array several times, and the clock rises accordingly. Section~\ref{sec:size} gives the exact form.
+
+\subsection{Layers without weights}
+
+Attention multiplies values of tokens with each other. It has $W_i=0$, so \eqref{eq:slot} gives it no time at all, and \eqref{eq:layer} cannot be satisfied by any array. This is where the simple timetable has to be extended, in two steps:
+
+\begin{itemize}
+\item The array is made somewhat faster than \eqref{eq:tb}, so that it can make up for the time of attention in the layers that follow.
+\item The stream does not stop during attention. The weights of the following layers are read ahead into a FIFO. Afterwards they are used faster than they arrive, until the array has caught up with the stream.
+\end{itemize}
+
+The allotted time is then no longer kept by each layer alone, but by every run of consecutive layers together. A FIFO of the size $S$ lets a run be late by up to $S/B$:
+\begin{equation}
+\frac1P\sum_{i=j}^kO_i\ \le\ \sum_{i=j}^kt_i+\frac SB\qquad\text{for every run }j..k.
+\label{eq:runslot}
+\end{equation}
+This is the basic principle in its general form, and it is the condition of Theorem~4. With $S=0$ and a run of one layer it is \eqref{eq:layer} again.
+
+\subsection{An example}
+
+Take one block of a vision Transformer with width $d=768$ and $T=197$ tokens. The model has 12 blocks and runs at 10 frames per second. If the small layers outside the blocks are ignored, one block has 8.33\,ms and 7.08 million weights, and the stream delivers $B=849$ million weights per second.
+
+\begin{center}\small
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Layer & Weights & Allotted time & MACs & Performance needed\\
+ & (million) & (ms) & (million) & (GMAC/s)\\
+\midrule
+$Q,K,V$ & 1.77 & 2.08 & 348.6 & 167\\
+Attention ($QK^{\mathsf T}$, $AV$) & 0 & 0 & 59.6 & no limit\\
+Output of attention & 0.59 & 0.69 & 116.2 & 167\\
+MLP, first layer & 2.36 & 2.78 & 464.8 & 167\\
+MLP, second layer & 2.36 & 2.78 & 464.8 & 167\\
+\midrule
+Block & 7.08 & 8.33 & 1453.9 & 174 on average\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Every layer with weights needs 167\,GMAC/s, as \eqref{eq:tb} says. Attention raises the average to 174\,GMAC/s. An array with exactly this performance spends 0.34\,ms on attention, and the FIFO has to hold the 290 thousand weights that arrive in this time. An array with 200\,GMAC/s needs only 253 thousand. One possible choice is $R=200$ and $C=8$, which is 1600 units, at 125\,MHz. This calculation counts only MACs and assumes that every unit is always busy; softmax, normalization and the real memory are added in the following sections.
+
 \section{Design principles}
 
-The design rests on five principles.
+Five principles follow from this basic idea or serve it. The first two are the idea itself; the other three make it possible for the array to keep to the timetable.
 
 \begin{center}\small
 \begin{tabularx}{\textwidth}{@{}P{0.20\textwidth}LL@{}}
@@ -70,6 +168,9 @@ Principle & Reasoning & In the circuit\\
 None of these principles is new by itself. There are earlier accelerators that read the weights of a vision Transformer once~\cite{marino}, that stream weights from DRAM into an array~\cite{geens}, and that were designed around a response time~\cite{jouppi}. Systolic arrays that keep their outputs in place~\cite{kung} and circuits whose results do not change when they wait~\cite{carloni} are well known. The aim here is to combine them into one line of reasoning, so that the size of the machine can be calculated from the deadline.
 
 \section{Derivation of the size}
+\label{sec:size}
+
+This section turns the principle of Section~\ref{sec:principle} into the sizes of a real machine.
 
 \subsection{The rate of the weights}
 
@@ -122,7 +223,7 @@ B\sum_{i=j}^{k}O_i\ \le\ P\Bigl(\sum_{i=j}^{k}W_i+S\Bigr).
 \end{equation}
 \end{quote}
 
-The proof is in Appendix~\ref{sec:theorems}. The condition can be read as follows.
+This is \eqref{eq:runslot}, multiplied by $PB$. The proof is in Appendix~\ref{sec:theorems}. The condition can be read as follows.
 
 \begin{itemize}
 \item With $S=0$, the single most demanding operation decides. If there is attention, which uses no weights, no array is fast enough.
@@ -363,6 +464,7 @@ The principles and the outline of the machine came first and are the author's. T
 \toprule
 Part & Author & Extension by Claude\\
 \midrule
+The basic principle (Section~\ref{sec:principle}) & The stream of weights, the allotted time of every layer, and the performance chosen to fit it & The example, and the general form \eqref{eq:runslot} with a finite $S$\\\addlinespace
 Principles 1--5 & All five & ---\\\addlinespace
 Condition \eqref{eq:clock} & The clock follows from the rate of the weights ($F=1$) & Repeated passes ($F>1$)\\\addlinespace
 Condition \eqref{eq:cond} & The case $S=0$: the most demanding operation decides. Also the idea of reading weights ahead during attention & The general case with a finite $S$ (Theorem~4)\\\addlinespace
@@ -392,7 +494,7 @@ Advice on the following points would be especially helpful.
 
 \section{Conclusion}
 
-If one starts from the deadline of every frame, the size of an NPU for Transformers can be calculated before it is built. Stream the weights from DRAM once, keep the token values next to the array, reduce the results of a matrix product on their way out, and fold them back as the next input. In theory, a small NPU with this structure can meet its deadline every time, and it is now being implemented. Models that suit the structure have to be developed together with it.
+If one starts from the deadline of every frame, the size of an NPU for Transformers can be calculated before it is built. Stream the weights from DRAM once, give every layer the time in which its weights arrive, choose the number of units and the clock so that every layer keeps to it, keep the token values next to the array, reduce the results of a matrix product on their way out, and fold them back as the next input. In theory, a small NPU with this structure can meet its deadline every time, and it is now being implemented. Models that suit the structure have to be developed together with it.
 
 The next step is to repeat the comparison of Section~\ref{sec:check} on an FPGA with a real DRAM. The results, including whatever does not work, will be in a later report.
 
