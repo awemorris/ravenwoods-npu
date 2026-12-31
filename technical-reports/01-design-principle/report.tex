@@ -49,7 +49,7 @@ The design proceeds in this order:
 
 The workload is a Transformer that is evaluated once per frame, with batch size one and an order of operations that is known in advance. The weights are used as they were trained. No new quantization is required.
 
-\section{The basic principle: a stream of weights and an allotted time for every layer}
+\section{Principle: a stream of weights and an allotted time for every layer}
 \label{sec:principle}
 
 \subsection{Overview}
@@ -147,25 +147,24 @@ Block & 7.08 & 8.33 & 1453.9 & 174 on average\\
 
 Every layer with weights needs 167\,GMAC/s, as \eqref{eq:tb} says. Attention raises the average to 174\,GMAC/s. An array with exactly this performance spends 0.34\,ms on attention, and the FIFO has to hold the 290 thousand weights that arrive in this time. An array with 200\,GMAC/s needs only 253 thousand. One possible choice is $R=200$ and $C=8$, which is 1600 units, at 125\,MHz. This calculation counts only MACs and assumes that every unit is always busy; softmax, normalization and the real memory are added in the following sections.
 
-\section{Design principles}
+\subsection{Five design ideas}
+\label{sec:ideas}
 
-Five principles follow from this basic idea or serve it. The first two are the idea itself; the other three make it possible for the array to keep to the timetable.
+The aim is not a high number of TOPS. It is a short and \emph{constant} time from the camera image to the result. If a small and cheap circuit meets the deadline every time, real-time inference becomes possible in inexpensive machines. Five ideas follow from this aim and from the stream of weights. This section gives the reasons; Section~\ref{sec:impl} shows the form that each idea takes in the circuit.
 
-\begin{center}\small
-\begin{tabularx}{\textwidth}{@{}P{0.20\textwidth}LL@{}}
-\toprule
-Principle & Reasoning & In the circuit\\
-\midrule
-1. Start from the deadline & Build the smallest circuit that is in time for every frame, not one that is fast on average. & The array is no larger than the work requires.\\\addlinespace
-2. Put the weight stream first & With batch size one, each weight has to pass only once per frame. & Weights stream from DRAM in the order of use. There is no large weight SRAM.\\\addlinespace
-3. Separate what stays from what flows & Weights flow. The values of the tokens stay where they are. & Rows are tokens; the columns are the width of the weight stream.\\\addlinespace
-4. Keep the loop short & Data goes round and round: matrix product, softmax or normalization, matrix product. & Output and input are on the same side of the array, and the next operation is done on the way out.\\\addlinespace
-5. Remove the reasons to stop & Decide everything before the run. & No arbitration at run time. The array waits only if the DRAM is late.\\
-\bottomrule
-\end{tabularx}
-\end{center}
+\textbf{Idea 1. Calculate backwards from the deadline.} The question is not how fast the machine is on average, but what the smallest circuit is that finishes every frame in time. Performance that is left over costs area and power and gives nothing in return, since the next frame does not come earlier.
 
-None of these principles is new by itself. There are earlier accelerators that read the weights of a vision Transformer once~\cite{marino}, that stream weights from DRAM into an array~\cite{geens}, and that were designed around a response time~\cite{jouppi}. Systolic arrays that keep their outputs in place~\cite{kung} and circuits whose results do not change when they wait~\cite{carloni} are well known. The aim here is to combine them into one line of reasoning, so that the size of the machine can be calculated from the deadline.
+\textbf{Idea 2. Treat the stream of weights as a conserved quantity.} With batch size one, every weight has to pass exactly once per frame, whatever the circuit looks like. This rate is therefore the constant at the top of the design, and everything else is derived from it. Storing a part of the weights on the chip saves only that part of the stream. For a model that is much larger than the memory on the chip, it is better to let the weights flow and to use the memory for the values of the tokens. For a model that fits into the chip completely, the conclusion would be different.
+
+\textbf{Idea 3. Separate what stays from what flows.} The weights flow and are used by all tokens at the same moment. The values of the tokens, and the sums that are formed from them, stay where they are. In this way each weight is read once although it is used many times. The two directions of the array also get separate meanings: one belongs to the tokens, the other to the stream. Each can be sized without the other.
+
+\textbf{Idea 4. Keep the loop short.} In a Transformer, data goes round and round: a matrix product, then a normalization or a softmax, then the next matrix product. The result of one step is the input of the next. If the exit of the array is at the same place as its entrance, the data does not have to travel through a large memory between two steps, and the work between two matrix products can be done on this short way.
+
+\textbf{Idea 5. Remove the reasons to stop.} As in the chaining of vector computers, data is processed from the cycle in which it arrives, without waiting for the end of the previous operation. The order of all operations is decided before the run, and nothing competes for a resource during the run. Then the only thing that the machine can ever wait for is data from outside, and the time of a frame can be known in advance.
+
+The ideas support each other. The timetable of this section needs a stream that never pauses (idea 2) and an array that is ready when the weights come (idea 5). The array can only be ready if results leave and return quickly (idea 4), and it can only use each weight once per frame if the tokens stay in place (idea 3). Idea 1 then gives the size.
+
+None of these ideas is new by itself. There are earlier accelerators that read the weights of a vision Transformer once~\cite{marino}, that stream weights from DRAM into an array~\cite{geens}, and that were designed around a response time~\cite{jouppi}. Systolic arrays that keep their outputs in place~\cite{kung} and circuits whose results do not change when they wait~\cite{carloni} are well known. The aim here is to combine them into one line of reasoning, so that the size of the machine can be calculated from the deadline.
 
 \section{Derivation of the size}
 \label{sec:size}
@@ -253,7 +252,28 @@ C^2\ \le\ n .
 \end{equation}
 The shortest group is $QK^{\mathsf T}$, where $n$ is the width of an attention head, commonly 64. $C=8$ is then exactly in balance. To make the machine larger, one adds tiles and not columns.
 
-\section{Architecture}
+\section{Implementation}
+\label{sec:impl}
+
+This section describes how the ideas of Section~\ref{sec:ideas} are built. The circuit exists as RTL; its state is given in Section~\ref{sec:status}.
+
+\subsection{From the ideas to the circuit}
+
+\begin{center}\small
+\begin{tabularx}{\textwidth}{@{}P{0.21\textwidth}LL@{}}
+\toprule
+Idea & In the circuit & Effect\\
+\midrule
+1. Calculate backwards from the deadline & The number of tiles follows from the tokens, the clock from the stream. Tiles are added downwards; the circuit of a tile does not change. & The array has the size that the work requires, plus a reserve.\\\addlinespace
+2. The stream of weights is conserved & One loader reads the weights from DRAM in the order of use. There is a FIFO, and a small store for weights that pass several times, but no large weight SRAM. & The DRAM sees one sequential stream. The memory on the chip is free for the values of the tokens.\\\addlinespace
+3. Separate what stays from what flows & A row belongs to a token, and a column to a position in the stream. The PEs keep their sums until the end of a group. & A weight goes down one column and serves all rows.\\\addlinespace
+4. Keep the loop short & The SRAM with the values of the tokens and the edge unit are both on the left of a tile. & Results are reduced on the way out and are already where the next product needs them.\\\addlinespace
+5. Remove the reasons to stop & A sequencer follows a fixed plan. All delays inside the array are constant, and there is no arbitration at run time. & The array waits only for data from outside, above all from the DRAM, and such a wait changes the time but not the result.\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\subsection{Structure}
 
 \begin{figure}[t]
 \centering
@@ -285,13 +305,19 @@ The shortest group is $QK^{\mathsf T}$, where $n$ is the width of an attention h
 \label{fig:structure}
 \end{figure}
 
-The machine is a systolic array that keeps its outputs in place (Fig.~\ref{fig:structure}). The values of the tokens are in the SRAM on the left of each tile, and the weights come down from above. The results of a matrix product leave to the left and pass through an edge unit on their way back to the SRAM. This is the center of the design.
+The machine is a systolic array that keeps its outputs in place (Fig.~\ref{fig:structure}). The values of the tokens are in the SRAM on the left of each tile, and the weights come down from above. The results of a matrix product leave to the left and pass through an edge unit on their way back to the SRAM. This is the center of the design (ideas 3 and 4).
 
-\textbf{What follows a matrix product is done on the way out.} A Transformer block alternates between matrix products and operations that reduce a row to a few numbers: a maximum, a sum, a mean and a variance. Softmax and normalization both need such reductions. While the results pass one by one, the edge unit applies the activation function, adds the residual and collects these numbers. A matrix product and the work after it are fused into one flow, with no round trip through a large memory between layers.
+\subsection{The flow of data}
 
-\textbf{Attention folds back into the same array.} $K$ and $V$ are written to the SRAM on the left as well. For attention they are read again, sent back to the loader at the top, and fed into the columns in the place of weights. To the array, a product with weights and a product of attention are the same calculation. No separate array for attention is needed.
+\textbf{What follows a matrix product is done on the way out.} A Transformer block alternates between matrix products and operations that reduce a row to a few numbers: a maximum, a sum, a mean and a variance. Softmax and normalization both need such reductions. While the results pass one by one, the edge unit applies the activation function, adds the residual and collects these numbers. A matrix product and the work after it are fused into one flow, with no round trip through a large memory between layers (ideas 4 and 5).
+
+\textbf{Attention folds back into the same array.} $K$ and $V$ are written to the SRAM on the left as well. For attention they are read again, sent back to the loader at the top, and fed into the columns in the place of weights. To the array, a product with weights and a product of attention are the same calculation. No separate array for attention is needed. The way back has the same length for every tile: the words travel down to the last tile and return from there. They therefore arrive at the top in the order in which they were read, and two words never meet.
 
 \textbf{The next group starts while the last one leaves.} Each column works one cycle behind its neighbor, so the results also become ready one column at a time. The array can start the next group of steps while the results of the previous one are still being taken out.
+
+\subsection{Waiting and arithmetic}
+
+\textbf{The plan is made before the run.} The plan is a list of commands that fixes the order of all reads, products and results, step by step. The sequencer only carries it out. For the tests, the plans are made by a program for a few small jobs; a tool that does this for a complete model does not exist yet. This is possible because the order of the operations in a Transformer does not depend on the data (idea 5).
 
 \textbf{Waiting does not change the result.} If weights are late, the sequencer sends an empty cycle. It stops each tile that it passes for exactly that cycle, so the order of events inside a tile stays the same. Only time is lost.
 
@@ -428,6 +454,7 @@ These are the results:
 The third result shows a weak point of the present theory. Whoever chooses a small FIFO should also simulate the loader with the supply that is expected, and not rely on the limit alone.
 
 \section{Status}
+\label{sec:status}
 
 \begin{center}\small
 \begin{tabularx}{\textwidth}{@{}LP{0.47\textwidth}@{}}
@@ -465,7 +492,7 @@ The principles and the outline of the machine came first and are the author's. T
 Part & Author & Extension by Claude\\
 \midrule
 The basic principle (Section~\ref{sec:principle}) & The stream of weights, the allotted time of every layer, and the performance chosen to fit it & The example, and the general form \eqref{eq:runslot} with a finite $S$\\\addlinespace
-Principles 1--5 & All five & ---\\\addlinespace
+The five ideas (Section~\ref{sec:ideas}) & All five & ---\\\addlinespace
 Condition \eqref{eq:clock} & The clock follows from the rate of the weights ($F=1$) & Repeated passes ($F>1$)\\\addlinespace
 Condition \eqref{eq:cond} & The case $S=0$: the most demanding operation decides. Also the idea of reading weights ahead during attention & The general case with a finite $S$ (Theorem~1)\\\addlinespace
 Theorems 3 to 11 and Lemma 12 & --- & All: a loader that stops, the sizing rule, the upper limit of the frame time, the promise of the memory\\\addlinespace
