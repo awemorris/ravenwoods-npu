@@ -1,0 +1,5 @@
+name = "RavenwoodsNpu"
+defaultTargets = ["RavenwoodsNpu"]
+
+[[lean_lib]]
+name = "RavenwoodsNpu"

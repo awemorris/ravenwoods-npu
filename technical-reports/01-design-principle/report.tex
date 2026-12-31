@@ -1,0 +1,409 @@
+% Technical report 01 of the Ravenwoods NPU.
+% Build: latexmk -pdf report.tex
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{mathptmx,microtype}
+\usepackage[margin=25mm]{geometry}
+\usepackage{amsmath,amssymb,booktabs,tabularx,array,xcolor}
+\usepackage{tikz,pgfplots}
+\usetikzlibrary{arrows.meta,positioning,calc}
+\usepgfplotslibrary{groupplots}
+\pgfplotsset{compat=1.16}
+\usepackage[hidelinks]{hyperref}
+\hypersetup{pdftitle={Ravenwoods NPU Technical Report 01: Design Principles},pdfauthor={Awe Morris}}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newcolumntype{P}[1]{>{\raggedright\arraybackslash}p{#1}}
+\setlength{\parskip}{0.45em}\setlength{\parindent}{0pt}
+\makeatletter\def\@listi{\leftmargin\leftmargini\topsep2pt\parsep1pt\itemsep2pt}\let\@listI\@listi\makeatother
+\newcommand{\file}[1]{\texttt{#1}}
+\title{Design Principles\\[2mm]\large Ravenwoods NPU Technical Report 01}
+\author{Awe Morris}
+\date{December 2026}
+\begin{document}
+\maketitle
+
+\begin{abstract}\noindent
+The Ravenwoods NPU is a small, inexpensive accelerator that runs a trained Transformer and finishes every frame within a fixed time. This report describes the principles by which its size and structure are derived from the deadline of a frame. The central conditions are proved, and the proofs are checked with Lean~4. An RTL implementation runs small jobs from beginning to end in simulation, and its output agrees with the reference calculation in every byte. Nothing has been measured on an FPGA yet. In theory, an NPU with this structure can be built, and the implementation is in progress.
+\end{abstract}
+
+\emph{About this report.} It is written in the manner of the technical reports of Japanese research meetings (\emph{kenkyukai}), where work in progress is presented before it becomes a paper, in order to receive advice. It has not been peer reviewed. Comments are welcome, in particular on the points in Section~\ref{sec:open}.
+
+\section{Introduction}
+
+A machine that acts on what a camera sees needs \emph{every} frame to be finished by its deadline. The average number of frames per second matters less. A processor that is fast on average but sometimes late is hard to use for control.
+
+The motivation of this work is food production in developing countries. A machine that works in a field or carries a harvest moves slowly, and it can often be controlled with far fewer frames per second than a car on a motorway. If a trained model can run on such a machine at a price that a farm can pay, that is already a substantial innovation, even without the performance of the best automated cars. Such a machine cannot carry a large GPU or a wide memory system.
+
+The goal is nevertheless set at the upper end: an NPU of the 100-TOPS class that runs an end-to-end driving model of about one billion parameters within the deadline of every frame, for Level~4 automated driving of the highest performance. Processors of the 1000-TOPS class are used for driving models today~\cite{thor,alpamayo}. Section~\ref{sec:goal} gives the calculation behind this goal and the conditions under which it holds. The same principles give the size of both machines, because the deadline is an input of the calculation. The models, in turn, have to be made for this kind of machine; the report argues that this is acceptable, because software and hardware should be designed as one system.
+
+The design proceeds in this order:
+
+\begin{enumerate}
+\item Fix the deadline first, for example 100\,ms.
+\item Calculate the smallest circuit that meets this deadline every time.
+\item Treat performance beyond that as wasted area and power. TOPS is not a goal; it is a number that comes out at the end.
+\end{enumerate}
+
+The workload is a Transformer that is evaluated once per frame, with batch size one and an order of operations that is known in advance. The weights are used as they were trained. No new quantization is required.
+
+\section{Design principles}
+
+The design rests on five principles.
+
+\begin{center}\small
+\begin{tabularx}{\textwidth}{@{}P{0.20\textwidth}LL@{}}
+\toprule
+Principle & Reasoning & In the circuit\\
+\midrule
+1. Start from the deadline & Build the smallest circuit that is in time for every frame, not one that is fast on average. & The array is no larger than the work requires.\\\addlinespace
+2. Put the weight stream first & With batch size one, each weight has to pass only once per frame. & Weights stream from DRAM in the order of use. There is no large weight SRAM.\\\addlinespace
+3. Separate what stays from what flows & Weights flow. The values of the tokens stay where they are. & Rows are tokens; the columns are the width of the weight stream.\\\addlinespace
+4. Keep the loop short & Data goes round and round: matrix product, softmax or normalization, matrix product. & Output and input are on the same side of the array, and the next operation is done on the way out.\\\addlinespace
+5. Remove the reasons to stop & Decide everything before the run. & No arbitration at run time. The array waits only if the DRAM is late.\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+None of these principles is new by itself. There are earlier accelerators that read the weights of a vision Transformer once~\cite{marino}, that stream weights from DRAM into an array~\cite{geens}, and that were designed around a response time~\cite{jouppi}. Systolic arrays that keep their outputs in place~\cite{kung} and circuits whose results do not change when they wait~\cite{carloni} are well known. The aim here is to combine them into one line of reasoning, so that the size of the machine can be calculated from the deadline.
+
+\section{Derivation of the size}
+
+\subsection{The rate of the weights}
+
+Let a frame use $W$ bytes of weights, and let $L$ be the time available. The DRAM then has to deliver at least $W/L$. Keeping $M$ bytes of weights on the chip lowers this only to $(W-M)/L$. For a model with 85\,MB of weights, 1\,MB of SRAM saves about 1\,\% of the bandwidth. The SRAM is therefore better spent on the values of the tokens.
+
+In every cycle the array receives $C$ weights and uses them in all of its rows. With $R$ rows and $T$ tokens, the same weights have to pass $F=\lceil T/R\rceil$ times. For $N_w$ weights this gives a lower limit for the clock $f$:
+\begin{equation}
+f\cdot C\ \ge\ F\cdot N_w/L .
+\label{eq:clock}
+\end{equation}
+
+\textbf{The weight stream decides the clock and the columns; the number of tokens decides the rows.} The two can be chosen separately, which makes the design easier. Repeated passes are served from a small store on the chip and do not cost DRAM bandwidth.
+
+For example, take 84.9 million weights, 257 tokens, 10 frames per second and $C=8$. The limit is 106\,MHz with 264 rows, and 212\,MHz with 136 rows, which need two passes.
+
+\subsection{Time without weights, and the FIFO}
+
+Attention is the difficult part. The products $QK^{\mathsf T}$ and $AV$, where $A$ is the result of the softmax, multiply values of tokens by each other and use no weights. If the DRAM has little bandwidth to spare, it must not stop during this time, because the time cannot be recovered later.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[font=\small,>=Stealth,x=1.45cm,y=0.95cm]
+\fill[gray!12] (1.75,0) rectangle (3.0,4.95);
+\fill[gray!12] (4.75,0) rectangle (6.0,4.95);
+\draw[->] (0,0) -- (7.7,0) node[below left] {time};
+\draw[->] (0,0) -- (0,5.35) node[pos=0.5,above,rotate=90] {weights (cumulative)};
+\draw[very thick,blue!70!black] (0,0.1) -- (6.95,4.62);
+\draw[very thick,red!70!black] (0.25,0) -- (1.75,1.05) -- (3.0,1.05) -- (4.75,2.95) -- (6.0,2.95) -- (7.2,4.62);
+\draw[<->] (3.0,1.08) -- (3.0,2.02);
+\node[right,inner sep=1pt] at (3.3,1.12) {in the FIFO: $\le S$};
+\draw[<->] (6.0,2.98) -- (6.0,3.97);
+\node[blue!70!black] at (3.75,3.05) {arrived};
+\node[red!70!black] at (4.55,2.15) {used};
+\node[align=center] at (2.375,4.5) {no weights\\used};
+\node[align=center] at (5.375,4.5) {no weights\\used};
+\node[below] at (2.375,0) {attention};
+\node[below] at (5.375,0) {attention};
+\end{tikzpicture}
+\caption{Weights arrive at a steady rate and are used in bursts (schematic). The vertical distance is what the FIFO holds. It is largest at the end of a phase that uses no weights.}
+\label{fig:stream}
+\end{figure}
+
+A FIFO stores the weights that arrive in the meantime (Fig.~\ref{fig:stream}). How large it has to be follows from one condition. Let operation $i$ use $W_i$ weights and need $O_i$ multiply-accumulate operations (MACs). Let $S$ be the size of the FIFO, $B$ the rate at which weights arrive, and $P$ the MACs per second of the array.
+
+\begin{quote}
+\textbf{Condition (Theorem 4).} The weights can be accepted without a stop, without an overflow, while the work keeps up, if and only if for \emph{every} run $j..k$ of consecutive operations
+\begin{equation}
+B\sum_{i=j}^{k}O_i\ \le\ P\Bigl(\sum_{i=j}^{k}W_i+S\Bigr).
+\label{eq:cond}
+\end{equation}
+\end{quote}
+
+It can be read as follows.
+
+\begin{itemize}
+\item With $S=0$, the single most demanding operation decides. If there is attention, which uses no weights, no array is fast enough.
+\item A larger $S$ lowers the $P$ that is needed, but never below the average $B\sum O/\sum W$ of the whole frame.
+\item In other words, \textbf{the FIFO is a store of DRAM time.}
+\end{itemize}
+
+This condition is known in network calculus, as the problem of sending a stored video without interruption~\cite{leboudec,salehi}. Here it is applied to a stream of weights. It was reached here by a different route (Section~\ref{sec:made}), and it is not claimed as a new theorem.
+
+\subsection{A real loader and a real memory}
+
+A real loader stops reading when the FIFO is full. The DRAM pauses for refresh, data comes in whole lines, and there is latency. There is a form of the theory that includes all of this:
+
+\begin{itemize}
+\item A loader that stops never overflows the FIFO, and a larger FIFO never makes a frame later (Theorem~4F).
+\item If the memory keeps a promise of the form ``at least this rate, with at most this delay'', then the FIFO size that is needed and \textbf{an upper limit for the time of a frame} can be calculated (Theorems~9 and~10).
+\end{itemize}
+
+The formulas and their assumptions are listed in \file{../theorems/sizing-proof.md}, and the program \file{../theorems/checks/sizing.py} evaluates them.
+
+\subsection{Why the columns are limited}
+
+More columns take in weights faster, but then the exit becomes the bottleneck. A tile of $C\times C$ processing elements (PEs) produces up to $C^2$ results for each group of steps. If they are handled at one per cycle, a group of $n$ steps needs
+\begin{equation}
+C^2\ \le\ n .
+\label{eq:drain}
+\end{equation}
+The shortest group is $QK^{\mathsf T}$, where $n$ is the width of an attention head, commonly 64. $C=8$ is then exactly in balance. To make the machine larger, one adds tiles and not columns.
+
+\section{Architecture}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[font=\small,>=Stealth,
+ b/.style={draw,rounded corners=2pt,align=center,minimum height=1.15cm,fill=white},
+ w/.style={->,very thick,blue!70!black},r/.style={->,very thick,orange!85!black},t/.style={->,very thick,green!45!black}]
+\node[b,minimum width=1.9cm] (dram) at (0,0) {DRAM\\[-1pt]\footnotesize weights, plan};
+\node[b,minimum width=2.6cm] (seq) at (3.6,0) {Sequencer\\[-1pt]\footnotesize follows the plan};
+\node[b,minimum width=4.4cm,fill=blue!6] (ld) at (8.9,0) {Weight FIFO ($S$) and loader\\[-1pt]\footnotesize $C$ weights per cycle to the columns};
+\draw[->,thick] (dram)--(seq); \draw[->,thick] (seq)--(ld);
+\draw[w] (dram.north) -- ++(0,0.4) -| (ld.north);
+\foreach \k/\y in {0/-2.75,1/-5.35}{
+ \node[draw,rounded corners=3pt,fill=gray!6,minimum width=9.6cm,minimum height=2.25cm] (T\k) at (6.3,\y) {};
+ \node[anchor=north west,font=\footnotesize] at (T\k.north west) {Tile \k\ (rows = tokens)};
+ \node[b,minimum width=2.1cm,fill=green!8] (s\k) at (3.0,\y-0.1) {SRAM\\[-1pt]\footnotesize token values};
+ \node[b,minimum width=2.1cm,fill=orange!10] (u\k) at (5.8,\y-0.1) {Edge unit\\[-1pt]\footnotesize reductions etc.};
+ \node[b,minimum width=2.3cm,fill=blue!6] (p\k) at (8.8,\y-0.1) {$C\times C$ PEs\\[-1pt]\footnotesize sums stay in place};
+ \draw[r] ([yshift=2.2mm]p\k.west)--([yshift=2.2mm]u\k.east); \draw[r] ([yshift=2.2mm]u\k.west)--([yshift=2.2mm]s\k.east);
+ \draw[t] (s\k.south) -- ++(0,-0.25) -| ([xshift=-4.5mm,yshift=-2.8mm]p\k.west) -- ([yshift=-2.8mm]p\k.west);
+}
+\draw[w] ([xshift=-1mm]ld.south) -- (p0.north); \draw[w] (p0.south)--(p1.north);
+\coordinate (bus) at (10.5,0);
+\foreach \k in {0,1} \draw[very thick,green!45!black,densely dashed] ([xshift=6mm]s\k.north) -- ++(0,0.14) -| ([yshift=0mm]bus|-T\k.south);
+\draw[t,densely dashed] (bus|-T0.south) -- (bus|-T1.south) -- ++(0,-0.35) -| (11.9,0) -- (ld.east);
+\node[font=\footnotesize,blue!70!black,anchor=west] at (8.95,-1.2) {weights (or $K$, $V$)};
+\node[font=\footnotesize,green!40!black,anchor=north east] at (11.95,-6.95) {fold back: $K$ and $V$ return as column input};
+\end{tikzpicture}
+\caption{The structure in outline. Blue: weights. Orange: results. Green: token values. There is one loader and one sequencer; tiles can be added downwards.}
+\label{fig:structure}
+\end{figure}
+
+The machine is a systolic array that keeps its outputs in place (Fig.~\ref{fig:structure}). The values of the tokens are in the SRAM on the left of each tile, and the weights come down from above. The results of a matrix product leave to the left and pass through an edge unit on their way back to the SRAM. This is the center of the design.
+
+\textbf{What follows a matrix product is done on the way out.} A Transformer block alternates between matrix products and operations that reduce a row to a few numbers: a maximum, a sum, a mean and a variance. Softmax and normalization both need such reductions. While the results pass one by one, the edge unit applies the activation function, adds the residual and collects these numbers. A matrix product and the work after it are fused into one flow, with no round trip through a large memory between layers.
+
+\textbf{Attention folds back into the same array.} $K$ and $V$ are written to the SRAM on the left as well. For attention they are read again, sent back to the loader at the top, and fed into the columns in the place of weights. To the array, a product with weights and a product of attention are the same calculation. No separate array for attention is needed.
+
+\textbf{The next group starts while the last one leaves.} Each column works one cycle behind its neighbor, so the results also become ready one column at a time. The array can start the next group of steps while the results of the previous one are still being taken out.
+
+\textbf{Waiting does not change the result.} If weights are late, the sequencer sends an empty cycle. It stops each tile that it passes for exactly that cycle, so the order of events inside a tile stays the same. Only time is lost.
+
+\textbf{The order of additions does not matter.} Products are aligned and added in wide fixed-point numbers, 61 bits by default. As long as nothing overflows, any order of additions gives the same sum. This is why the RTL can be compared with the reference calculation bit by bit.
+
+One point remains to be improved. For softmax, the present RTL goes over the scores twice: first for the maximum, then for the exponentials and their sum. A form with a single pass exists, but it changes the last bits of the result, and it is not in the RTL.
+
+\section{Numerical example}
+
+This example has the shape of ViT-B/16: 197 tokens, width 768, 12 layers, 86.6 million weights of 16 bits, at 30 frames per second. The array has 208 rows and 16 columns, and 33.133\,ms are available. The memory is hypothetical. Its peak is 6.4\,GB/s, and after refresh, page changes and other users it promises 5.366\,GB/s. \textbf{All of these numbers are calculated.} They are not measurements, and this is not the configuration of the present RTL.
+
+\begin{center}\small
+\begin{tabular}{@{}lr@{}}
+\toprule
+Quantity & Value\\
+\midrule
+Weights per frame & 173.1\,MB\\
+Bandwidth needed & 5.226\,GB/s (97.4\,\% of the promise)\\
+Steps of the array & 5.69 million\\
+Lower limit of the clock from the steps alone & 171.9\,MHz\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+FIFO and clock can be traded for each other. The lowest clock that meets the deadline is:
+
+\begin{center}\small
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+FIFO (KiB) & 32 & 64 & 128 & 256 & 512\\
+\midrule
+Clock (MHz) & 318.9 & 267.4 & 231.7 & 182.8 & 172.2\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+With 270\,MHz and 64\,KiB, a frame takes at most 33.125\,ms. The same calculation shows what would make it faster. Ten percent more bandwidth shortens the frame by 8.8\,\%; ten percent more clock shortens it by only 0.25\,\%. For this model there is almost no point in adding arithmetic.
+
+Two things are left out. The example assumes softmax in a single pass; two passes, as in the present RTL, add 0.9\,\% to the steps. It also does not count the time of divisions. With a divider that takes 192 cycles, shared by two rows, the limit becomes 33.224\,ms, slightly \emph{beyond} the deadline. For a machine that is to be built, such things belong in the list of steps.
+
+There are also models that do not suit this approach. If a model has thousands of tokens and softmax attention over all of them, the arithmetic of attention decides and not the weights. The formulas still hold, but their answer is then: more arithmetic, and a small FIFO.
+
+\section{The goal: one billion parameters with 100 TOPS}
+\label{sec:goal}
+
+Is an NPU of the 100-TOPS class enough for a driving model of one billion parameters? The number of operations can be calculated. Let a model with $N_w$ weights and width $d$ process $T$ tokens per frame, with standard Transformer blocks of $12d^2$ weights each. If a MAC is counted as two operations, one frame needs about
+\begin{equation}
+2N_wT\Bigl(1+\frac{T}{6d}\Bigr)
+\label{eq:ops}
+\end{equation}
+operations. The second term is attention. For $N_w=10^9$ and $d=2048$ this gives:
+
+\begin{center}\small
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Tokens per frame & 512 & 1024 & 2048 & 4096\\
+\midrule
+TOPS needed at 30 frames per second & 32 & 67 & 143 & 328\\
+TOPS needed at 10 frames per second & 11 & 22 & 48 & 109\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+These are averages with every PE busy, so a real machine needs more. As an example, take 1024 rows and four groups of eight columns at 1.5\,GHz, which is 98\,TOPS. For 1024 tokens, counting the steps gives 23.4\,ms per frame with softmax in two passes. The deadline at 30 frames per second is 33.3\,ms. \textbf{This is a calculation and not a result.} It assumes that the DRAM is never late, and the arrangement in several groups has not been designed.
+
+The goal is therefore plausible under these conditions:
+
+\begin{itemize}
+\item The input is about 1000 tokens per frame at 30 frames per second, or about 3000 at 10.
+\item The weights pass once per frame, so the trajectory is produced in one evaluation. Text that is generated token by token, or an action that is refined in several steps, needs a further pass each time.
+\item The memory can promise the rate of the weights: 30\,GB/s with 8-bit weights and 60\,GB/s with 16-bit weights, at 30 frames per second.
+\end{itemize}
+
+\textbf{A slow and a fast cycle.} The whole context does not have to be evaluated in every frame. Suppose that a context of $T$ tokens is evaluated once per second and its $K$ and $V$ are kept in DRAM, while a short evaluation every 33.3\,ms takes in the newest tokens and produces the trajectory. The weights then pass 31 times per second instead of 30. In the array above, one short evaluation costs the same for any number of new tokens up to 1024, because rows are tokens. $K$ and $V$ of the context flow in from above like weights. With softmax in two passes the calculation gives:
+
+\begin{center}\small
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+Tokens of the context & 1024 & 2048 & 4096\\
+\midrule
+Short evaluation, every 33.3\,ms & 23.4\,ms & 26.0\,ms & 31.2\,ms\\
+Evaluation of the context, once per second & 23\,ms & 52\,ms & 125\,ms\\
+Part of the time in which the array is busy & 73\,\% & 83\,\% & 106\,\%\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+A context of about 2000 tokens fits, if its evaluation is divided over the gaps between the short ones. A context of 4096 tokens does not fit with two passes; with a single pass it would take 94\,\% of the time. With linear attention, the cost of a short evaluation would no longer grow with the length of the context. The present RTL has been tested only with softmax attention.
+
+\textbf{A slower machine.} The same model with 1024 tokens at 5 frames per second needs 11\,TOPS and 5\,GB/s with 8-bit weights. At 1 frame per second it needs 2.2\,TOPS and 1\,GB/s. These are again averages, but they show how much smaller a machine for slow work in a field can be. It does not need a different principle, only a different deadline.
+
+\textbf{The model has to be made for this class of machine.} The principles do not suit every existing model, and an NPU of this kind will not run any model that happens to be available. To reach the goal, models have to be designed and trained within the class for which the principles hold:
+
+\begin{itemize}
+\item the weights pass once per frame, or a small and fixed number of times;
+\item the number of tokens has an upper limit, and the work with weights exceeds the work of attention ($T$ well below $6d$, or linear attention);
+\item the order of the operations is known before the run and does not depend on the data.
+\end{itemize}
+
+This is a restriction, but it is not regarded as a defect here. Software and hardware should be designed as one system. When a model is designed for a processor with large reserves, its structure is free, and the cost appears later in the price and the power of the machine. When the deadline, the memory and the model are chosen together, the limits of the machine are known while the model is still being designed. For a machine with one purpose, such as driving or work in a field, this is a reasonable exchange. Whether models of this class reach the required quality is open, and it has to be shown by training them.
+
+The peak rate of a processor does not settle the question by itself. DRIVE AGX Thor is specified with up to 1000 INT8 TOPS and 273\,GB/s~\cite{thor}. For a driving model of two billion parameters, which can also generate reasoning text, 160 to 190\,ms from the cameras to the trajectory have been reported on it~\cite{alpamayo}. In a study of another vision-language-action model, five times the compute improved the latency only by a factor of 1.4, because most of the time was limited by memory bandwidth~\cite{vlachar}. This supports the order of design used here, in which the stream of weights comes first.
+
+The comparison has limits. Such a processor also runs other tasks of the vehicle, and TOPS of different number formats are not equal: the rate of Thor with 16-bit numbers is about half of its INT8 rate~\cite{vlachar}. Whether a model of this size can drive at Level~4 is a question of the model, its validation and the redundancy of the vehicle. It cannot be answered by the hardware. What is claimed here is only that the arithmetic of such a model does not by itself require 1000\,TOPS.
+
+\section{Comparison of the theory with the RTL}
+\label{sec:check}
+
+The formulas are useful only if the circuit satisfies their assumptions. The complete RTL was therefore run in simulation and compared with the predictions.
+
+\begin{itemize}
+\item The circuit has one tile of $8\times8$ PEs. The job is one layer in the shape of a vision Transformer, with 276,504 bytes of weights and 39,281 steps.
+\item There were 48 runs: six FIFO sizes from 1 to 32\,KiB, four memory speeds and two delays.
+\item The memory is a simple model without refresh, page changes or other users.
+\end{itemize}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\input{e1-plot}
+\end{tikzpicture}
+\caption{Cycles in which the array waits for weights, for four memory speeds and two delays. Marks: RTL simulation. Lines: prediction from a single recorded run. This is not a measurement on hardware.}
+\label{fig:e1}
+\end{figure}
+
+These are the results:
+
+\begin{enumerate}
+\item \textbf{With the recorded supply as input, the formula predicted the cycle of every step, every read request and every wait correctly, in all 48 runs.}
+\item From the record of one run, the other 47 were predicted (Fig.~\ref{fig:e1}). The end of the job was off by at most 2.5\,\%. The FIFO size at which waiting disappears was right for all eight memories. For four of them that was the correct prediction that 32\,KiB is not enough.
+\item The upper limit that follows only from a promise about the memory was tried in 480 cases. No step was later than its limit. With a small FIFO, however, the limit is loose: 12.9 times the actual time at 1\,KiB in the worst case. At 32\,KiB it is at most 1.35 times.
+\end{enumerate}
+
+The third result shows a weak point of the present theory. Whoever chooses a small FIFO should also simulate the loader with the supply that is expected, and not rely on the limit alone.
+
+\section{Status}
+
+\begin{center}\small
+\begin{tabularx}{\textwidth}{@{}LP{0.47\textwidth}@{}}
+\toprule
+Part & State\\
+\midrule
+Central condition, loader that stops, sizing rule, upper limit of the frame time, promise of the memory & Proved, and checked with Lean~4\\\addlinespace
+Formulas \eqref{eq:clock} and \eqref{eq:drain}, and those that count steps and bytes & Derived by hand; not in Lean\\\addlinespace
+Program for the sizes & Compared with simulations of random cases; no violation found\\\addlinespace
+Blocks of the RTL & Agree with their references in simulation\\\addlinespace
+Complete RTL & Three small jobs of one layer each (two shapes of a vision Transformer, one of a language model); all output bytes agree with the reference in simulation\\\addlinespace
+The RTL keeps the assumptions of the theorems & Tested in the 48 runs above; not proved\\\addlinespace
+FPGA, real DRAM, power & Not done\\\addlinespace
+Accuracy with real trained models & Not done\\\addlinespace
+Stopping a job, time limits, driver, tool that turns a model into a plan & Not done\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Lean guarantees that the conclusions follow from the assumptions as written. Whether a real memory controller keeps its promise, and whether a circuit behaves as assumed, has to be checked separately.
+
+This NPU is also not a safety device. Stopping a machine when a person comes near is the task of a separate mechanism.
+
+\section{Use of AI}
+\label{sec:made}
+
+The principles and the outline of the machine came first and are the author's. They were then extended with Claude (Anthropic). Table~\ref{tab:who} shows which part came from whom, according to the design records. Two parts of the architecture are older than this work with Claude: the path of $K$ and $V$ back to the loader, which is in the author's original block diagram, and keeping the sums of attention in the array. The latter is common in research on systolic arrays and two-dimensional meshes and is not claimed as new.
+
+\begin{table}[t]
+\centering\small
+\caption{Origin of the ideas.}
+\label{tab:who}
+\begin{tabularx}{\textwidth}{@{}P{0.17\textwidth}LL@{}}
+\toprule
+Part & Author & Extension by Claude\\
+\midrule
+Principles 1--5 & All five & ---\\\addlinespace
+Condition \eqref{eq:clock} & The clock follows from the rate of the weights ($F=1$) & Repeated passes ($F>1$)\\\addlinespace
+Condition \eqref{eq:cond} & The case $S=0$: the most demanding operation decides. Also the idea of reading weights ahead during attention & The general case with a finite $S$ (Theorem~4)\\\addlinespace
+Theorems 4F, 7--10 & --- & All: a loader that stops, the sizing rule, the upper limit of the frame time, the promise of the memory\\\addlinespace
+Condition \eqref{eq:drain} & --- & The limit on the columns\\\addlinespace
+Architecture & Weights from above; rows are tokens; output and input on the left, next to the unit for reductions; the sums of attention kept in the array; $K$ and $V$ written back to the SRAM and returned to the loader at the top; matrix product and reduction chained without a stop & The timing of the return path; stopping a tile for an empty cycle\\\addlinespace
+Proofs & --- & All, by hand and in Lean\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Claude also wrote the detailed specification of the RTL, and the author made the design decisions. Gemini (Google) wrote the RTL from that specification, and Claude reviewed it. The text of this report was drafted with Claude.
+
+The proofs in Lean are checked by the Lean kernel, so they do not have to be trusted because of who wrote them. The RTL has no such proof. It has been compared with a reference calculation in simulation, as described in Section~\ref{sec:check}.
+
+\section{Open questions}
+\label{sec:open}
+
+Advice on the following points would be especially helpful.
+
+\begin{enumerate}
+\item The upper limit of the frame time is loose when the FIFO is small. Is there a description of the memory that is still simple but gives a tighter limit?
+\item The limit depends on a promise of the memory (rate and delay). How can such a promise be obtained for a real DRAM controller with refresh and other users?
+\item Softmax in a single pass saves steps but changes the last bits of the result. Is the exact agreement with the reference worth the second pass?
+\item The approach suits models in which the weights dominate. Which models for the control of machines have this property, and what is lost in quality if a model is designed to have it?
+\end{enumerate}
+
+\section{Conclusion}
+
+If one starts from the deadline of every frame, the size of an NPU for Transformers can be calculated before it is built. Stream the weights from DRAM once, keep the token values next to the array, reduce the results of a matrix product on their way out, and fold them back as the next input. In theory, a small NPU with this structure can meet its deadline every time, and it is now being implemented. Models that suit the structure have to be developed together with it.
+
+The next step is to repeat the comparison of Section~\ref{sec:check} on an FPGA with a real DRAM. The results, including whatever does not work, will be in a later report.
+
+\begin{thebibliography}{99}\small\setlength{\itemsep}{1pt}
+\bibitem{marino} K.~Marino, P.~Zhang, V.~K.~Prasanna. ME-ViT: A Single-Load Memory-Efficient FPGA Accelerator for Vision Transformers. \emph{HiPC}, 2023. \href{https://doi.org/10.1109/hipc58850.2023.00039}{doi:10.1109/hipc58850.2023.00039}
+\bibitem{geens} R.~Geens, S.~Haepers, J.~Crols, C.~Fang, M.~Verhelst. Hardware Acceleration of Vision-Language-Action Models with Weight Precision Rising over the Flow Steps. 2026.
+\bibitem{jouppi} N.~P.~Jouppi et al. In-Datacenter Performance Analysis of a Tensor Processing Unit. \emph{ISCA}, 2017. \href{https://doi.org/10.1145/3079856.3080246}{doi:10.1145/3079856.3080246}
+\bibitem{kung} H.~T.~Kung. Why Systolic Architectures? \emph{Computer}, 1982. \href{https://doi.org/10.1109/mc.1982.1653825}{doi:10.1109/mc.1982.1653825}
+\bibitem{carloni} L.~P.~Carloni, K.~L.~McMillan, A.~L.~Sangiovanni-Vincentelli. Theory of Latency-Insensitive Design. \emph{IEEE Trans.\ CAD}, 2001. \href{https://doi.org/10.1109/43.945302}{doi:10.1109/43.945302}
+\bibitem{leboudec} J.-Y.~Le~Boudec, P.~Thiran. \emph{Network Calculus}. Springer, 2001. Theorems 1.5.1 and 5.5.2. \href{https://doi.org/10.1007/3-540-45318-0}{doi:10.1007/3-540-45318-0}
+\bibitem{salehi} J.~D.~Salehi, Z.-L.~Zhang, J.~Kurose, D.~Towsley. Supporting Stored Video: Reducing Rate Variability and End-to-End Resource Requirements through Optimal Smoothing. \emph{IEEE/ACM Trans.\ Networking}, 1998. \href{https://doi.org/10.1109/90.720873}{doi:10.1109/90.720873}
+\bibitem{thor} NVIDIA. DRIVE AGX developer page. \url{https://developer.nvidia.com/drive/agx} (accessed December 2026).
+\bibitem{alpamayo} NVIDIA. Running AV Reasoning Models Within Onboard Compute and Latency Limits. Technical blog, November 2026. \url{https://developer.nvidia.com/blog/running-av-reasoning-models-within-onboard-compute-and-latency-limits}
+\bibitem{vlachar} Vishwanathan et al. Characterizing VLA Models. 2026. \href{https://arxiv.org/abs/2603.02271}{arXiv:2603.02271}
+\end{thebibliography}
+\end{document}
