@@ -122,7 +122,7 @@ The allotted time is then no longer kept by each layer alone, but by every run o
 \frac1P\sum_{i=j}^kO_i\ \le\ \sum_{i=j}^kt_i+\frac SB\qquad\text{for every run }j..k.
 \label{eq:runslot}
 \end{equation}
-This is the basic principle in its general form, and it is the condition of Theorem~4. With $S=0$ and a run of one layer it is \eqref{eq:layer} again.
+This is the basic principle in its general form, and it is the condition of Theorem~1. With $S=0$ and a run of one layer it is \eqref{eq:layer} again.
 
 \subsection{An example}
 
@@ -216,7 +216,7 @@ Attention is the difficult part. The products $QK^{\mathsf T}$ and $AV$, where $
 A FIFO stores the weights that arrive in the meantime (Fig.~\ref{fig:stream}). How large it has to be follows from one condition. Let operation $i$ use $W_i$ weights and need $O_i$ multiply-accumulate operations (MACs). Let $S$ be the size of the FIFO, $B$ the rate at which weights arrive, and $P$ the MACs per second of the array.
 
 \begin{quote}
-\textbf{Condition (Theorem 4).} The weights can be accepted without a stop, without an overflow, while the work keeps up, if and only if for \emph{every} run $j..k$ of consecutive operations
+\textbf{Condition (Theorem 1).} The weights can be accepted without a stop, without an overflow, while the work keeps up, if and only if for \emph{every} run $j..k$ of consecutive operations
 \begin{equation}
 B\sum_{i=j}^{k}O_i\ \le\ P\Bigl(\sum_{i=j}^{k}W_i+S\Bigr).
 \label{eq:cond}
@@ -238,8 +238,8 @@ This condition is known in network calculus, as the problem of sending a stored 
 A real loader stops reading when the FIFO is full. The DRAM pauses for refresh, data comes in whole lines, and there is latency. There is a form of the theory that includes all of this:
 
 \begin{itemize}
-\item A loader that stops never overflows the FIFO, and a larger FIFO never makes a frame later (Theorem~4F).
-\item If the memory keeps a promise of the form ``at least this rate, with at most this delay'', then the FIFO size that is needed and \textbf{an upper limit for the time of a frame} can be calculated (Theorems~9 and~10).
+\item A loader that stops never overflows the FIFO, and a larger FIFO never makes a frame later (Theorem~6).
+\item If the memory keeps a promise of the form ``at least this rate, with at most this delay'', then the FIFO size that is needed and \textbf{an upper limit for the time of a frame} can be calculated (Theorems~10 and~11).
 \end{itemize}
 
 All theorems, with their assumptions and proofs, are in Appendix~\ref{sec:theorems}. The program \file{sizing.py} in \file{../theorems/checks/} evaluates the formulas.
@@ -467,8 +467,8 @@ Part & Author & Extension by Claude\\
 The basic principle (Section~\ref{sec:principle}) & The stream of weights, the allotted time of every layer, and the performance chosen to fit it & The example, and the general form \eqref{eq:runslot} with a finite $S$\\\addlinespace
 Principles 1--5 & All five & ---\\\addlinespace
 Condition \eqref{eq:clock} & The clock follows from the rate of the weights ($F=1$) & Repeated passes ($F>1$)\\\addlinespace
-Condition \eqref{eq:cond} & The case $S=0$: the most demanding operation decides. Also the idea of reading weights ahead during attention & The general case with a finite $S$ (Theorem~4)\\\addlinespace
-Theorems 4F, 7--10 & --- & All: a loader that stops, the sizing rule, the upper limit of the frame time, the promise of the memory\\\addlinespace
+Condition \eqref{eq:cond} & The case $S=0$: the most demanding operation decides. Also the idea of reading weights ahead during attention & The general case with a finite $S$ (Theorem~1)\\\addlinespace
+Theorems 3 to 11 and Lemma 12 & --- & All: a loader that stops, the sizing rule, the upper limit of the frame time, the promise of the memory\\\addlinespace
 Condition \eqref{eq:drain} & --- & The limit on the columns\\\addlinespace
 Architecture & Weights from above; rows are tokens; output and input on the left, next to the unit for reductions; the sums of attention kept in the array; $K$ and $V$ written back to the SRAM and returned to the loader at the top; matrix product and reduction chained without a stop & The timing of the return path; stopping a tile for an empty cycle\\\addlinespace
 Proofs & --- & All, by hand and in Lean\\

@@ -4,9 +4,30 @@
 \label{sec:theorems}
 \setcounter{equation}{0}\renewcommand{\theequation}{A.\arabic{equation}}
 
-This appendix contains all the theorems, their proofs, and an explanation of each. It can be read without the other files. The numbers are those of the proof documents and of the Lean files, so they do not start at 1; the case without storage, which was Theorem~3 in the design records, is Corollary~4 here. Theorem~4 and Proposition~5 are special cases of known results of network calculus (\cite{leboudec}, Theorems 5.5.2, 5.3.1 and 1.5.1), and the clocked forms follow from known tools. They were derived independently and are not claimed as new. Table~\ref{tab:lean} lists the names in Lean.
+This appendix contains all the theorems about the stream of weights, the FIFO and the deadline, with their proofs and an explanation of each. It can be read without the other files. The statements are numbered from 1 in the order in which they build on each other. The proof documents and the Lean files use older numbers; Table~\ref{tab:lean} gives both.
 
-The theorems form a chain. Theorem~4 answers the question of the report for an ideal machine: how fast must the array be, for a given memory and FIFO? Theorems 4D and 4E ask the same for a machine that works in clock cycles, and 4F for one whose loader stops when the FIFO is full. Theorems 7 and 8 bound how late such a machine can be. Theorem~9 turns this into formulas for the size of the FIFO, and Theorem~10 gives the two numbers about the memory that these formulas need.
+\begin{center}\small
+\begin{tabularx}{\textwidth}{@{}P{0.20\textwidth}L@{}}
+\toprule
+Statement & What it answers\\
+\midrule
+Theorem 1 & How fast must the array be, for a given stream and FIFO?\\
+Proposition 2 & Can a clever schedule do better than ``run whenever there are weights''?\\
+Theorem 3 & The question of Theorem~1 for a circuit that works in clock cycles\\
+Proposition 4 & How far apart are the answers of Theorems 1 and 3?\\
+Lemma 5 & Is a calculation with coarse steps safe?\\
+Theorem 6 & What happens when the loader stops because the FIFO is full?\\
+Corollary 7 & What is the smallest FIFO that meets the deadline?\\
+Theorem 8 & How late can a step be, if the memory keeps a promise?\\
+Theorem 9 & Can a faster memory or a larger FIFO make a frame later?\\
+Theorem 10 & The sizing rule: formulas for the FIFO and the time of a frame\\
+Theorem 11 & Which promise does a DRAM with refresh and other users keep?\\
+Lemma 12 & How much time can periodic events such as refresh take?\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Theorem~1 and Proposition~2 are special cases of known results of network calculus (\cite{leboudec}, Theorems 5.5.2, 5.3.1 and 1.5.1). Theorem~3 to Corollary~7 follow from known tools of the same field. They were derived independently and are not claimed as new.
 
 \subsection{The continuous form}
 
@@ -20,7 +41,7 @@ The theorems form a chain. Theorem~4 answers the question of the report for an i
 \textbf{Explanation.} The order of the operations is fixed, and within one operation weights and MACs advance in the same proportion. That is why one number $s$ is enough to describe the state of the machine. Condition \eqref{eq:a2} is the principle of the report written as a formula: the memory is never told to wait.
 
 
-\begin{thm}{Theorem 4} The following are equivalent.\\
+\begin{thm}{Theorem 1} The following are equivalent.\\
 (a) A schedule that keeps up exists.
 \hspace*{0pt}(b) $B\sum_{i=j}^kO_i\le P\bigl(\sum_{i=j}^kW_i+S\bigr)$ for all $1\le j\le k$.
 (c) $P\ge B\,\sup_{j\le k}\ \sum_{i=j}^kO_i\big/\bigl(\sum_{i=j}^kW_i+S\bigr)$, where a ratio with denominator 0 counts as $+\infty$.
@@ -50,13 +71,13 @@ So the maximum in $\sigma(t)$ exists, $\sigma$ is non-decreasing, and $\tau(\sig
 
 \textbf{Explanation.} Take any run of consecutive operations. Its weights arrive during $\sum W_i/B$, and the FIFO can stretch this time by $S/B$, the time it takes to fill. The MACs of the run have to fit into the sum of the two. The theorem says that this obvious requirement, asked of every run, is also enough. It is not sufficient to look at the average of the frame or at single operations: a run in the middle, such as a softmax followed by a convolution, can be the critical one. The function $\tau(s)$ is the time at which a machine reaches $s$ when it works at full speed whenever it has weights: for every $r$ it must first wait for the weights up to $r$ and then do the work from $r$ to $s$.
 
-\begin{thm}{Proposition 5} No schedule with \eqref{eq:a1} and \eqref{eq:a3} is ever ahead of $\sigma$ in \eqref{eq:tau}, which works at full speed whenever there are weights. If any schedule keeps up, $\sigma$ does.\end{thm}
+\begin{thm}{Proposition 2} No schedule with \eqref{eq:a1} and \eqref{eq:a3} is ever ahead of $\sigma$ in \eqref{eq:tau}, which works at full speed whenever there are weights. If any schedule keeps up, $\sigma$ does.\end{thm}
 \emph{Proof.} The first and third step of (a)$\Rightarrow$(b) hold for every real $r\le s$. The time to reach $s$ is therefore at least $\omega(r)/B+(\theta(s)-\theta(r))/P$ for every $r$, that is, at least $\tau(s)$. Being behind only increases the weights that wait. \qed
 
-\textbf{Explanation.} There is nothing to gain from a clever schedule. Delaying work on purpose never helps, so the control of the array can be as simple as ``run whenever there are weights''. The proposition also shows that the schedule built in the proof of Theorem~4 is not a special case that happens to work, but the best one.
+\textbf{Explanation.} There is nothing to gain from a clever schedule. Delaying work on purpose never helps, so the control of the array can be as simple as ``run whenever there are weights''. The proposition also shows that the schedule built in the proof of Theorem~1 is not a special case that happens to work, but the best one.
 
 
-\begin{thm}{Corollaries} For a repeating frame:
+\begin{thm}{Consequences of Theorem 1} For a repeating frame:
 \textbf{1.} In every schedule that keeps up, frame $n$ does not begin before $(n-1)L$ and ends by $nL+S/B$. Lateness does not accumulate.
 \textbf{2.} The supremum in (c) is the maximum of finitely many values: $O/W$, and the ratios of the runs of at most $N-1$ operations.
 \textbf{3.} The least storage is $S_{\min}=\frac1P\sup_{0\le j\le k}[g(k)-g(j)]$. It is finite if and only if $P\ge B\,O/W$.
@@ -66,7 +87,7 @@ So the maximum in $\sigma(t)$ exists, $\sigma$ is non-decreasing, and $\tau(\sig
 \[\frac{nO+o'}{nW+w'+S}\le\max\Bigl(\frac OW,\ \frac{o'}{w'+S}\Bigr).\]
 The value $O/W$ is the limit of $nO/(nW+S)$ for $n\to\infty$. 3 is (b) solved for $S$; if $P<B\,O/W$, $g$ grows from frame to frame. 4 is (c) with $S=0$. \qed
 
-\textbf{Explanation.} Corollary~1 is what a real-time system needs: the lateness is at most $S/B$ in every frame, however long the machine runs. Corollary~2 makes the condition computable, since only finitely many runs have to be examined. Corollary~3 is the formula for the FIFO when the array is given. Corollary~4 shows why a FIFO is necessary at all: an operation without weights, such as a softmax or a product of two activations, would need an infinitely fast array.
+\textbf{Explanation.} Part~1 is what a real-time system needs: the lateness is at most $S/B$ in every frame, however long the machine runs. Part~2 makes the condition computable, since only finitely many runs have to be examined. Part~3 is the formula for the FIFO when the array is given. Part~4 shows why a FIFO is necessary at all: an operation without weights, such as a softmax or a product of two activations, would need an infinitely fast array.
 
 \textbf{Example.} Let $N=3$, $(W_i)=(4,0,4)$, $(O_i)=(4,6,2)$ and $B=1$. The average is $O/W=12/8=1.5$. Operation~2 has no weights and is the critical run.
 \begin{center}\small
@@ -88,49 +109,83 @@ Storage up to 4 reduces the array that is needed; storage beyond 4 brings nothin
 
 \subsection{The clocked form}
 
-\textbf{Setting.} Time is counted in cycles. The work is a list of steps $m=1,\dots,n$ that are not interrupted. Step $m$ uses $w_m\ge0$ and takes $d_m\ge1$ cycles. Let $\omega_m=w_1+\dots+w_m$ and $D_{jk}=d_j+\dots+d_k$. The amount $a(t)$ that has arrived by cycle $t$ is non-decreasing and reaches $\omega_n$; the rate need not be constant. A step starts at any cycle after the previous one has ended and all of its own weights have arrived. It releases them when it ends. Let $A_m=\min\{t:a(t)\ge\omega_m\}$.
+\textbf{Setting.} A circuit does not use weights continuously. Time is now counted in cycles. The work is a list of steps $m=1,\dots,n$ that run one at a time, in this order, and are not interrupted. Step $m$ takes $d_m\ge1$ cycles; $D_{jk}=d_j+\dots+d_k$. Three amounts have to be kept apart. All are non-decreasing.
+\begin{itemize}\setlength{\itemsep}{0pt}
+\item $\nu_m$: the total that must have \emph{arrived} before step $m$ may start.
+\item $\rho_m$: the total that has been \emph{released} when step $m$ has ended ($\rho_0=0$).
+\item $q(t)$: the total that has been \emph{requested} by cycle $t$. Space is reserved at the request. The total that has arrived is $a(t)\le q(t)$.
+\end{itemize}
+Step $m$ may start in any cycle in which $a(t)\ge\nu_m$ and the previous step has ended. Let $e_m$ be its end and $A_m=\min\{t:a(t)\ge\nu_m\}$; everything that is needed arrives at some time. The amount reserved in cycle $t$ is $q(t)-\rho_{m(t)}$, where $m(t)$ is the number of steps with $e_m<t$.
 
-\begin{thm}{Theorem 4D} Some order of starts stays within the storage $S$ up to the end of the last step if and only if $a(A_j+D_{jk})-\omega_{k-1}\le S$ for all $1\le j\le k\le n$.\end{thm}
-\emph{Proof.} \emph{Necessary:} step $j$ starts no earlier than $A_j$, so step $k$ ends at $e_k\ge A_j+D_{jk}$. By then at most $\omega_{k-1}$ has been released. \emph{Sufficient:} start as early as possible, $e_m=\max(e_{m-1},A_m)+d_m$. By induction $e_m=\max_{j\le m}(A_j+D_{jm})$. For $e_{m-1}<t\le e_m$ the stored amount is $a(t)-\omega_{m-1}\le a(e_m)-\omega_{m-1}\le S$. \qed
+\begin{thm}{Theorem 3} There is a schedule whose reservation stays within $S$ in every cycle up to the end of the last step if and only if
+\begin{equation}
+q(A_j+D_{jk})-\rho_{k-1}\le S\qquad\text{for all }1\le j\le k\le n.\label{eq:clocked}
+\end{equation}
+No schedule ends any step earlier than the one that starts every step as early as possible. Its ends are $e_m=\max_{j\le m}(A_j+D_{jm})$.
+\end{thm}
+\emph{Proof.} \emph{Necessary:} in any schedule step $j$ starts no earlier than $A_j$, and the steps $j,\dots,k$ follow one another, so $e_k\ge A_j+D_{jk}$. By cycle $e_k$ at most $\rho_{k-1}$ has been released, so $q(e_k)-\rho_{k-1}\ge q(A_j+D_{jk})-\rho_{k-1}$ is reserved, and this must not exceed $S$. \emph{Sufficient:} start as early as possible, $e_m=\max(e_{m-1},A_m)+d_m$ with $e_0=0$. By induction $e_m=\max_{j\le m}(A_j+D_{jm})$, which with the first part shows that no schedule is earlier. For $e_{m-1}<t\le e_m$ the reservation is $q(t)-\rho_{m-1}\le q(e_m)-\rho_{m-1}$, and since $e_m=A_j+D_{jm}$ for some $j$, this is at most $S$. \qed
 
-\textbf{Explanation.} A circuit does not work with real numbers. It starts a step, cannot interrupt it, and frees the space when the step has ended. $A_j+D_{jk}$ is the earliest cycle in which step $k$ can end if step $j$ had to wait for its weights. By that cycle $a(A_j+D_{jk})$ bytes have arrived, and the bytes of step $k$ still occupy their space. The theorem says that these pairs $(j,k)$ are all that has to be checked. The arrival $a(t)$ is arbitrary, so bursts and pauses of the memory are covered. The first line of the proof also gives the clocked form of Proposition~5: no order of starts is ahead of the earliest one.
+\textbf{Explanation.} $A_j+D_{jk}$ is the earliest cycle in which step $k$ can end if step $j$ had to wait for its weights. Until then the bytes of step $k$ still occupy their space. The theorem says that these pairs $(j,k)$ are all that has to be checked. The arrival is arbitrary, so bursts and pauses of the memory are covered. The three amounts describe details of real circuits: a step may wait for more than its own weights ($\nu$), for example for a level $H$ of the FIFO; weights may be kept after their use, because they are sent through the array again ($\rho$); and data on the way must find a place ($q$). The theorem says nothing about the time after the last step.
 
+\textbf{The simple case.} Let step $m$ use $w_m\ge0$, let $\omega_m=w_1+\dots+w_m$, and let $q=a$ and $\nu_m=\rho_m=\omega_m$. Then \eqref{eq:clocked} becomes
+\begin{equation}
+a(A_j+D_{jk})-\omega_{k-1}\le S.\label{eq:simple}
+\end{equation}
 
-\begin{thm}{Proposition 6} Let $Bt-\lambda\le a(t)\le Bt+\beta$, let $S_D$ be the least storage by Theorem~4D and $S_C=\max(0,\max_{j\le k}[BD_{jk}-(\omega_k-\omega_{j-1})])$ the one by the continuous form, and let $w^*=\max w_m$. Then $S_C-\lambda-\beta\le S_D\le S_C+2w^*+\lambda+\beta+B$.\end{thm}
+\begin{thm}{Proposition 4} Let $Bt-\lambda\le a(t)\le Bt+\beta$ with $\lambda,\beta\ge0$, let $S_D$ be the least storage by \eqref{eq:simple} and $S_C=\max(0,\max_{j\le k}[BD_{jk}-(\omega_k-\omega_{j-1})])$ the one by Theorem~1 for the same steps, and let $w^*=\max w_m$. Then $S_C-\lambda-\beta\le S_D\le S_C+2w^*+\lambda+\beta+B$.\end{thm}
 \emph{Proof.} \emph{Lower bound:} from $\omega_j\le a(A_j)\le BA_j+\beta$ one gets $a(A_j+D_{jk})\ge\omega_j+BD_{jk}-\lambda-\beta$. \emph{Upper bound:} from $a(A_j-1)<\omega_j$ one gets $a(A_j+D_{jk})\le\omega_j+BD_{jk}+\lambda+\beta+B$. (If $A_j=0$, this is clear.) Subtract $\omega_{k-1}$ and use $\omega_j-\omega_{k-1}=-(\omega_k-\omega_{j-1})+w_j+w_k$ with $0\le w_j+w_k\le2w^*$. \qed
 
-\textbf{Explanation.} Here $\lambda$ and $\beta$ say how far the arrivals can be behind or ahead of the steady rate. The simple continuous formula is therefore a good estimate for a circuit, and the error is known. The term $2w^*$ stands for one step that is being used and one that is arriving for the next use. The finer the steps and the steadier the memory, the closer the two forms are.
+\textbf{Explanation.} Here $\lambda$ and $\beta$ say how far the arrivals can be behind or ahead of the steady rate. The simple formula of Theorem~1 is therefore a good estimate for a circuit, and the error is known. The term $2w^*$ stands for one step that is being used and one that is arriving for the next use. The finer the steps and the steadier the memory, the closer the two forms are.
 
-
-\begin{thm}{Lemma 7} Splitting steps into smaller ones with the same sums of weights and cycles does not increase the least storage.\end{thm}
-\emph{Proof.} Run the parts without a gap in the place of the whole step. Their weights have arrived, and each is released at the same time or earlier. \qed
+\begin{thm}{Lemma 5} Dividing steps into smaller consecutive ones with the same totals of weights and cycles never increases $S_D$.\end{thm}
+\emph{Proof.} Take a schedule of the undivided steps that fits. Run the parts without a gap in the place of the whole step. Their weights have arrived, and each is released at the same time or earlier, so no more is stored in any cycle. \qed
 
 \textbf{Explanation.} A FIFO that was calculated with coarse steps is on the safe side. If the array moves one token per cycle and takes the weights token by token, one token can be one step ($d=1$), and the calculation follows the circuit exactly.
 
+\subsection{A loader that stops}
 
-\textbf{Need, release and reservation.} In a circuit these differ. Let $\nu_m$ be the total that must have arrived before step $m$ starts, $\rho_m$ the total released when it ends (both non-decreasing, $\rho_0=0$), and $q(t)\ge a(t)$ the total requested, for which space is reserved. Now $A_m=\min\{t:a(t)\ge\nu_m\}$.
-
-\begin{thm}{Theorem 4E} Some order of starts keeps the reservation within $S$ up to the end of the last step if and only if $q(A_j+D_{jk})-\rho_{k-1}\le S$ for all $j\le k$.\end{thm}
-\emph{Proof.} As for Theorem~4D, with $q$ for the stored amount and $\rho$ for the released one. \qed
-
-\textbf{Explanation.} Three details of real circuits are separated here. A step may wait until the FIFO holds more than its own weights ($\nu$). Weights may be kept after their use, for example because they are sent through the array again ($\rho$). And space is taken when a read is issued, not when its data arrive ($q$), because data on the way must find a place. With $q=a$ and $\nu=\rho=\omega$ the theorem is 4D. A circuit that waits for a level $H$ has $\nu_m=\min(\omega_{m-1}+H,\omega_n)$. The theorem says nothing about the time after the last step, when a loader without a limit may still overflow.
-
-
-\textbf{A loader that stops.} Let $r_t\ge0$ be what could be requested in cycle $t$, $R(t)=r_0+\dots+r_t$, and $m(t)$ the number of steps that ended before $t$. What was requested by cycle $g(t)$ has arrived by cycle $t$, where $-1\le g(t)\le t$; the value $-1$ means that nothing has arrived yet, and $\hat q(-1)=0$. $R$ and $g$ are non-decreasing and unbounded. The loader requests as much as fits, and each step starts as early as possible:
+\textbf{Setting.} In Theorem~3 the memory delivers whether or not there is room. A real loader stops. Let $r_t\ge0$ be what could be requested in cycle $t$, $R(t)=r_0+\dots+r_t$, and $m(t)$ the number of steps that ended before $t$. What was requested by cycle $g(t)$ has arrived by cycle $t$, where $-1\le g(t)\le t$; the value $-1$ means that nothing has arrived yet, and $\hat q(-1)=0$. $R$ and $g$ are non-decreasing and unbounded. The loader requests as much as fits, and each step starts as early as possible:
 \begin{equation}
 \hat q(t)=\min\bigl(\hat q(t-1)+r_t,\ \rho_{m(t)}+S\bigr),\qquad \hat a(t)=\hat q(g(t)).\label{eq:loader}
 \end{equation}
 The loader \emph{stops} in cycle $t$ if $\hat q(t-1)+r_t>\rho_{m(t)}+S$. Let $\hat e_m$ be the ends in this machine and $e_m$ those of a loader without the limit.
 
-\begin{thm}{Theorem 4F}
+\begin{thm}{Theorem 6}
 \textbf{1.} The reservation never exceeds $S$.
-\textbf{2.} The loader never stops before the end of the last step if and only if the condition of Theorem~4E holds with $q=R$ and $a=R\circ g$. Then $\hat e_m=e_m$.
+\textbf{2.} The loader never stops before the end of the last step if and only if \eqref{eq:clocked} holds with $q=R$ and $a=R\circ g$. Then $\hat e_m=e_m$.
 \textbf{3.} All steps end if and only if $\nu_k-\rho_{k-1}\le S$ for all $k$.
 \textbf{4.} A larger $S$ never makes $\hat e_m$ later. In particular $\hat e_m\ge e_m$.
 \end{thm}
-\emph{Proof.} 1 is the second term of \eqref{eq:loader}. 2: if the condition holds, induction on the cycle shows $\hat q=R$, because the proof of 4E gives $R(t)\le\rho_{m(t)}+S$. If the loader never stops, the schedule is the earliest one without a limit, and by 1 it fits, so 4E gives the condition. 3: when step $k$ starts, $\nu_k\le\hat q\le\rho_{k-1}+S$. Conversely, once step $k-1$ has ended, the limit is at least $\nu_k$. If $\hat q$ stayed below $\nu_k$ it would grow by $r_t$ in every cycle, which contradicts that $R$ is unbounded. 4: induction on the cycle; with the larger $S$ no fewer steps have ended, so the limit, the requests and the arrivals are no smaller. \qed
+\emph{Proof.} 1 is the second term of \eqref{eq:loader}. 2: if the condition holds, induction on the cycle shows $\hat q=R$, because the proof of Theorem~3 gives $R(t)\le\rho_{m(t)}+S$. If the loader never stops, the schedule is the earliest one without a limit, and by 1 it fits, so Theorem~3 gives the condition. 3: when step $k$ starts, $\nu_k\le\hat q\le\rho_{k-1}+S$. Conversely, once step $k-1$ has ended, the limit is at least $\nu_k$. If $\hat q$ stayed below $\nu_k$ it would grow by $r_t$ in every cycle, which contradicts that $R$ is unbounded. 4: induction on the cycle; with the larger $S$ no fewer steps have ended, so the limit, the requests and the arrivals are no smaller. \qed
 
-\textbf{Explanation.} This is the loader that is actually built: it issues no read for which there is no room. The meaning of the size condition changes. For a loader without a limit it says that nothing \emph{overflows}; here nothing can overflow, and it says that the memory is never \emph{stopped}. If it is violated, the machine still gives correct results (part 1) and finishes (part 3), but memory bandwidth is lost. Part 3 is the condition against a deadlock: the FIFO must hold what the next step waits for. Part 4 says that a larger FIFO is never harmful, which is not obvious for a system with feedback. A stop does not always make the frame later, since the remaining bandwidth may make up for it. How late it can become is the subject of the next theorem.
+\textbf{Explanation.} This is the loader that is actually built: it issues no read for which there is no room. The meaning of the size condition changes. For a loader without a limit it says that nothing \emph{overflows}; here nothing can overflow, and it says that the memory is never \emph{stopped}. If it is violated, the machine still gives correct results (part 1) and finishes (part 3), but memory bandwidth is lost. Part 3 is the condition against a deadlock: the FIFO must hold what the next step waits for. Part 4 says that a larger FIFO is never harmful, which is not obvious for a system with feedback. A stop does not always make the frame later, since the remaining bandwidth may make up for it. The next statement and Theorem~8 say more about this.
+
+Let $e_n$ be the end of the last step without a limit, and with $a=R\circ g$ let
+\begin{equation}
+S_{\mathrm{live}}=\max_k(\nu_k-\rho_{k-1}),\qquad S_{\mathrm{free}}=\max_{j\le k}\bigl(R(A_j+D_{jk})-\rho_{k-1}\bigr).
+\end{equation}
+
+\begin{thm}{Corollary 7} Let all amounts be whole numbers of words, and let the last step have to end within the time $L$, that is, within $fL$ cycles of the clock $f$.
+\textbf{1.} If $e_n>fL$, no FIFO meets the deadline: the array, the clock or the supply has to change.
+\textbf{2.} If $e_n\le fL$, there is a least size $S^*$ that meets it, with $S_{\mathrm{live}}\le S^*\le S_{\mathrm{free}}$, and every larger size meets it as well.
+\end{thm}
+\emph{Proof.} By Theorem~6, $\hat e_n\ge e_n$ for every $S$ (part 4), which gives 1. For $S=S_{\mathrm{free}}$ the loader never stops and $\hat e_n=e_n$ (part 2), for $S<S_{\mathrm{live}}$ some step never ends (part 3), and $\hat e_n$ does not grow with $S$ (part 4). This gives 2. \qed
+
+\textbf{Explanation.} There are three regions. Below $S_{\mathrm{live}}$ the machine never finishes. Above $S_{\mathrm{free}}$ the memory never has to stop, and more storage changes nothing. Between them the loader stops at times, and that is harmless as long as the last step is in time. ``The memory never stops'' is therefore a sufficient goal, but the right goal is $S^*$, which can be much smaller. It is found by bisection, because the end never moves back when $S$ grows.
+
+\textbf{Example.} Two steps use 2 words and take 3 cycles each. The supply is 1 word per cycle, with a delay of 1 cycle. Here $S_{\mathrm{live}}=2$ and $S_{\mathrm{free}}=7$, and the last step ends as follows:
+\begin{center}\small
+\begin{tabular}{@{}lcccccccc@{}}
+\toprule
+$S$ (words) & 1 & 2 & 3 & 4 & 5 & 6 & 7 & 8\\
+\midrule
+End (cycle) & never & 11 & 10 & 8 & 8 & 8 & 8 & 8\\
+\bottomrule
+\end{tabular}
+\end{center}
+With a deadline of 8 cycles, $S^*=4$ is enough, although 7 words would be needed for a loader that never stops.
+
+\textbf{When freed space becomes visible.} In Theorems 3 and 6 the loader can use the space of a step one cycle after its end. If it takes $v\ge0$ cycles instead, \eqref{eq:clocked} becomes $q(A_j+D_{jk}+v-1)-\rho_{k-1}\le S$. For Theorem~3 this is proved for every $v$; for part 2 of Theorem~6 it has only been tested by a program for $v=0$ to 3.
 
 
 \subsection{How late a step can be}
@@ -139,7 +194,7 @@ From here on steps are numbered from 0, and $\rho_k$ is what the first $k$ steps
 
 \textbf{Promise.} If space remains after the request in all of $m$ consecutive cycles, at least $\beta(m)$ is requested in them; $\beta$ is non-decreasing. Nothing is promised for other windows. Let $\iota(x)$ satisfy $x\le\beta(\iota(x))$, let $t-D\le g(t)\le t$ (or $g(t)=-1$ while nothing has arrived), and let $\nu_k\le\rho_k+S$.
 
-\begin{thm}{Theorem 7} Let the numbers $u_k$ satisfy
+\begin{thm}{Theorem 8} Let the numbers $u_k$ satisfy
 \begin{equation}
 u_k\ge d_k+\max\Bigl(u_{k-1},\ D+\iota(\nu_k),\ \max_{i<k,\ \rho_i+S<\nu_k}\bigl[u_i+D+\iota(\nu_k-\rho_i-S)\bigr]\Bigr),\label{eq:t7}
 \end{equation}
@@ -149,8 +204,8 @@ where only the term $u_{k-1}$ is required if $\nu_k=0$. Then every step $k$ star
 \textbf{Explanation.} $\beta(m)$ is what the memory guarantees in $m$ cycles, and $\iota(x)$ is the time after which $x$ bytes are certain. The three terms are the three reasons for which step $k$ can be late: the step before it is late; the memory has been working since the start of the frame and has not delivered enough; or the loader stood still because the FIFO was full while step $i$ was running, and had to catch up afterwards. Only the \emph{last} stop matters, because the FIFO was full at that moment, which wipes out everything that happened before. The proof is this observation. The numbers $u_k$ can be calculated one after the other, so the theorem is also a method to compute a safe limit for a given program.
 
 
-\begin{thm}{Theorem 8} Take a second machine with the same steps and amounts, in which no step is longer, and no $r_t$, no $g(t)$ and not $S$ is smaller. Every step that starts in the first machine starts in the second, and it neither starts nor ends later.\end{thm}
-\emph{Proof.} Induction on the cycle, as for Theorem~4F, part 4. The $r_t$ have to be compared cycle by cycle; a larger sum $R(t)$ is not enough, because what comes while the loader stands still is lost. \qed
+\begin{thm}{Theorem 9} Take a second machine with the same steps and amounts, in which no step is longer, and no $r_t$, no $g(t)$ and not $S$ is smaller. Every step that starts in the first machine starts in the second, and it neither starts nor ends later.\end{thm}
+\emph{Proof.} Induction on the cycle, as for Theorem~6, part 4. The $r_t$ have to be compared cycle by cycle; a larger sum $R(t)$ is not enough, because what comes while the loader stands still is lost. \qed
 
 \textbf{Explanation.} A limit that was computed for the slowest permitted memory is valid for every better one, and a step that ends early cannot make the frame late. Such anomalies do exist in other scheduling problems, so this has to be proved. The remark about $R(t)$ is important for simulations: a memory with a higher average speed but a pause at the wrong moment can be worse.
 
@@ -162,7 +217,7 @@ Requests are lines of $\ell$ bytes. Let $w^*$ be the most that one step uses, $H
 S_0=S-\ell-H-w^*-B(\lambda+D),\qquad E(I)=\frac{c(I)+1}{f}-\frac{W(I)+S_0}{B}.
 \end{equation}
 
-\begin{thm}{Theorem 9} A frame that begins with an empty FIFO has the following limits for the end of its last step.
+\begin{thm}{Theorem 10 (sizing rule)} A frame that begins with an empty FIFO has the following limits for the end of its last step.
 \textbf{1 (rule).} If $E(I)\le0$ for every run $I$, it is at most $\ (W+S-\ell-w^*)/B$.
 \textbf{2 (least size).} If
 \begin{equation}
@@ -176,7 +231,7 @@ x_k=d_k+\max\Bigl(x_{k-1},\ \delta+\frac{\rho_k+H}{B}+\max\bigl(0,\max_{i\in A_k
 \end{equation}
 where $A_k=\{i<k:\rho_i+S-\ell<\rho_k+H\}$, $x_{-1}=0$ and $d_k$ as a time. Step $k$ ends by $x_k$.
 \end{thm}
-\emph{Proof.} Count in lines, with time in cycles ($B$ is then in bytes per cycle, and $\delta=\lambda+D+1$). Since $\hat q$ is a multiple of $\ell$, a loader that requests as many lines as fit is again the machine \eqref{eq:loader}. The machine then needs $\lceil\nu_k/\ell\rceil$ lines, its limit is $\lfloor(\rho_j+S)/\ell\rfloor$ lines, and the promise is $\beta(m)=\lceil B(m-\lambda)/\ell\rceil$ (0 if negative). Theorem~7 applies. Because $\iota(x)$ is the least $m$ with $x\le\beta(m)$ and $\lceil a\rceil-\lfloor b\rfloor\le\lceil a-b+1\rceil$, rounding gives
+\emph{Proof.} Count in lines, with time in cycles ($B$ is then in bytes per cycle, and $\delta=\lambda+D+1$). Since $\hat q$ is a multiple of $\ell$, a loader that requests as many lines as fit is again the machine \eqref{eq:loader}. The machine then needs $\lceil\nu_k/\ell\rceil$ lines, its limit is $\lfloor(\rho_j+S)/\ell\rfloor$ lines, and the promise is $\beta(m)=\lceil B(m-\lambda)/\ell\rceil$ (0 if negative). Theorem~8 applies. Because $\iota(x)$ is the least $m$ with $x\le\beta(m)$ and $\lceil a\rceil-\lfloor b\rfloor\le\lceil a-b+1\rceil$, rounding gives
 \begin{equation}
 \iota\bigl(\lceil\nu_k/\ell\rceil\bigr)<\lambda+\frac{\nu_k}{B}+1,\qquad
 \iota\Bigl(\Bigl\lceil\frac{\nu_k}{\ell}\Bigr\rceil-\Bigl\lfloor\frac{\rho_i+S}{\ell}\Bigr\rfloor\Bigr)<\lambda+\frac{\nu_k-\rho_i-S+\ell}{B}+1 .\label{eq:round}
@@ -199,7 +254,7 @@ and since $\rho_{i+1}-\rho_i\le w^*$, everything with $S$ and $\ell$ cancels and
 \emph{Part 1} is the case in which no $E(I)$ is positive.
 \emph{Part 2:} for such $S$ no $E(I)$ is positive, so all runs but one can be dropped from \eqref{eq:star}, and the $S$ in the remaining one cancels. \qed
 
-\textbf{Explanation.} $S_0$ is the part of the FIFO that is really available. From the size $S$ one loses one line, because reads come in whole lines; the level $H$ and one step, because they are occupied while the array works; and the bytes $B(\lambda+D)$ that would arrive during the delay of the memory and of the path. With this $S_0$ in the place of $S$, the rule in part~1 is condition (b) of Theorem~4 again, with one extra cycle. So the ideal theorem remains true for a real loader if the FIFO is made larger by a known amount.
+\textbf{Explanation.} $S_0$ is the part of the FIFO that is really available. From the size $S$ one loses one line, because reads come in whole lines; the level $H$ and one step, because they are occupied while the array works; and the bytes $B(\lambda+D)$ that would arrive during the delay of the memory and of the path. With this $S_0$ in the place of $S$, the rule in part~1 is condition (b) of Theorem~1 again, with one extra cycle. So the ideal theorem remains true for a real loader if the FIFO is made larger by a known amount.
 
 Part~2 is the formula for a designer: take the worst run of the program and add the fixed losses. The limit in part~2 does not contain $S$, so a FIFO larger than the least size does not improve the guarantee. Part~3 is for a FIFO that is too small: every run that breaks the rule costs its excess $E(I)$, and runs that overlap are not counted twice. Part~4 gives the closest limit of the four. It follows the program step by step, and $A_k$ contains the steps during which a full FIFO could have delayed step $k$. Enlarging $A_k$ to all $i<k$ would be correct too, but for a small FIFO it would add $\delta$ at every step and make the limit useless.
 
@@ -221,7 +276,7 @@ Let $B_{pk}$ be the peak rate. Timed events of kind $x$, such as refresh, take $
 u=\sum_x\frac{t_x}{P_x}<1,\quad \kappa=\frac1{B_{pk}}+\sum_y\frac{t_y}{p_y},\quad B'=\frac{1-u}{\kappa},\quad \lambda'=\frac{\ell/B_{pk}+\sum_xJ_xt_x+\sum_yJ_yt_y}{1-u}.
 \end{equation}
 
-\begin{thm}{Theorem 10} Suppose that, whenever a request waits, the bus is busy with one of these, and that lines are served one at a time and in order. If $B_o<B'$, the memory keeps the promise of Theorem~9 with
+\begin{thm}{Theorem 11} Suppose that, whenever a request waits, the bus is busy with one of these, and that lines are served one at a time and in order. If $B_o<B'$, the memory keeps the promise of Theorem~10 with
 \begin{equation}
 B=B'-B_o,\qquad \lambda=\frac{B'\lambda'+\sigma_o}{B}.
 \end{equation}
@@ -232,12 +287,12 @@ Without other users, $B=B'$ and $\lambda=\lambda'$.\end{thm}
 \end{equation}
 Dividing by $\kappa$ gives $X\ge B'(\Delta-\lambda')-(B_o\Delta+\sigma_o)=B(\Delta-\lambda)$. \qed
 
-\textbf{Explanation.} Theorem~9 needs two numbers for the memory. $B$ is the speed that can be relied on, and $\lambda$ is the time that can be lost once. The formula for $B'$ takes the peak rate, adds to each byte its share of the page openings, and removes the share $u$ of time that is lost to refresh. $\lambda'$ collects what does not shrink in a long window: one line that was already in progress, and the extra events at its ends. Other users of the memory, such as a CPU, lower the speed by their rate $B_o$ and lengthen $\lambda$ by their burst $\sigma_o$. In this way the data sheet of a DRAM and a limit on the other traffic give a FIFO size without a simulation. The cost $\sigma_o$ has to include the page openings that the other users cause for the weights.
+\textbf{Explanation.} Theorem~10 needs two numbers for the memory. $B$ is the speed that can be relied on, and $\lambda$ is the time that can be lost once. The formula for $B'$ takes the peak rate, adds to each byte its share of the page openings, and removes the share $u$ of time that is lost to refresh. $\lambda'$ collects what does not shrink in a long window: one line that was already in progress, and the extra events at its ends. Other users of the memory, such as a CPU, lower the speed by their rate $B_o$ and lengthen $\lambda$ by their burst $\sigma_o$. In this way the data sheet of a DRAM and a limit on the other traffic give a FIFO size without a simulation. The cost $\sigma_o$ has to include the page openings that the other users cause for the weights.
 
 The model only asks that the bus is \emph{busy} while a request waits. Overlaps of the events do not harm the promise. A page opening before the first line of the frame needs $J_y=2$ unless the weights begin at the start of a page; this is easy to overlook. If the loader needs $n$ cycles from seeing free space to the first request, $n$ is added to $D$. This last point is an argument by hand, supported by random tests, and is not part of the Lean proofs.
 
 
-\textbf{Periodic events.} If event $k$ begins between $\varphi+(k-e)P$ and $\varphi+(k+l)P$ and takes $t\le P$, the events take at most $(\Delta/P+e+l+1)\,t$ in every window, so $J=e+l+1$. The bound is on the time, not on the number of events that touch the window, which can be larger.
+\begin{thm}{Lemma 12} Let event $k$ begin between $\varphi+(k-e)P$ and $\varphi+(k+l)P$ and take $t\le P$. In every window of length $\Delta$ the events take at most $(\Delta/P+e+l+1)\,t$. For Theorem~11 this means $J=e+l+1$.\end{thm}
 \emph{Proof.} Let $m$ events touch the window. The case $m\le1$ is clear. For $m\ge2$ let the first and last overlap it by $\alpha,\beta\le t$. The total is at most $(m-2)t+\alpha+\beta$, and $\Delta\ge(m-1-e-l)P-t+\alpha+\beta$. The claim reduces to $2t-\alpha-\beta\ge(t-\alpha-\beta)t/P$, which holds because $t\le P$ and $\alpha,\beta\le t$. \qed
 
 \textbf{Explanation.} A refresh may be moved a little earlier or later by the controller; $e$ and $l$ are these freedoms in periods. A short window that begins at the end of one refresh and ends at the start of the next touches two of them, although $\Delta/P+1$ is less than two. Their number is therefore not a safe measure, but their total time is.
@@ -245,9 +300,9 @@ The model only asks that the bus is \emph{busy} while a request waits. Overlaps 
 
 \subsection{Scope and checks}
 
-\textbf{What the theorems do not say.} The inputs of an operation are assumed to be ready when the previous one has ended. Waiting for inputs or outputs has to be included in the lengths $d$. A time for preparation or switching is counted as work without weights. The theorems concern one FIFO; a second one, for example for weights that are used again, is examined separately, and the repeated tokens are steps without weights in the first. The machine of Theorems 4D to 9 is described by rules, and that a certain RTL follows these rules has to be shown separately.
+\textbf{What the theorems do not say.} The inputs of an operation are assumed to be ready when the previous one has ended. Waiting for inputs or outputs has to be included in the lengths $d$. A time for preparation or switching is counted as work without weights. The theorems concern one FIFO; a second one, for example for weights that are used again, is examined separately, and the repeated tokens are steps without weights in the first. The machine of Theorems 3 to 10 is described by rules, and that a certain RTL follows these rules has to be shown separately.
 
-\textbf{Numerical checks.} The formulas were also tested with random programs, to find errors of transcription. For Theorem~4, 1{,}681 lists of operations were calculated with exact fractions: with the least $P$ the waiting amount never exceeded $S$, and all 37{,}986 ends agreed with $\tau$; with 1\,\% less $P$, $S$ was exceeded in every case. For Theorem~4D, the storage of the earliest schedule agreed with the formula in 3{,}000 cases, and none of 34{,}768 schedules, including delayed ones, needed less. Proposition~6 held in 1{,}500 cases. These tests do not replace the proofs.
+\textbf{Numerical checks.} The formulas were also tested with random programs, to find errors of transcription. For Theorem~1, 1{,}681 lists of operations were calculated with exact fractions: with the least $P$ the waiting amount never exceeded $S$, and all 37{,}986 ends agreed with $\tau$; with 1\,\% less $P$, $S$ was exceeded in every case. For Theorem~3, the storage of the earliest schedule agreed with the formula in 3{,}000 cases, and none of 34{,}768 schedules, including delayed ones, needed less. Proposition~4 held in 1{,}500 cases. These tests do not replace the proofs.
 
 \subsection{Names in Lean}
 
@@ -255,20 +310,25 @@ The model only asks that the bus is \emph{busy} while a request waits. Overlaps 
 \centering\small
 \caption{The theorems in \file{technical-reports/theorems/}. The files in \file{lean/} do not need Mathlib.}
 \label{tab:lean}
-\begin{tabularx}{\textwidth}{@{}P{0.22\textwidth}LP{0.35\textwidth}@{}}
+\begin{tabularx}{\textwidth}{@{}P{0.17\textwidth}P{0.15\textwidth}LP{0.28\textwidth}@{}}
 \toprule
-Statement & Name & File\\
+In this report & In the files & Name in Lean & Lean file\\
 \midrule
-Theorem 4, Proposition 5 & \file{Continuous4.theorem4}, \file{proposition5} & \file{lean-mathlib}: \file{Theorem4}\\
-Corollaries 1--4 & \file{Continuous4.corollary1} to \file{corollary4} & \file{lean-mathlib}: \file{Corollaries}\\
-Theorem 4D & \file{theorem4}; \file{Clocked.theorem4D} & \file{lean}: \file{Theorem4}; \file{lean-mathlib}: \file{Proposition6}\\
-Proposition 6 & \file{Clocked.proposition6} & \file{lean-mathlib}: \file{Proposition6}\\
-Lemma 7, Theorem 4E & \file{lemma7}, \file{theorem4E} & \file{lean}: \file{Theorem4E}\\
-Theorem 4F, parts 1--4 & \file{theorem4F\_1} to \file{theorem4F\_4} & \file{lean}: \file{Theorem4F}\\
-Theorems 7 and 8 & \file{theorem7}, \file{theorem8} & \file{lean}: \file{Lateness}\\
-Theorem 9, parts 1--4 & \file{Sizing.theorem9}, \file{theorem9\_least}, \file{theorem9\_excess}, \file{theorem9\_recursion} & \file{lean-mathlib}: \file{Sizing}\\
-Theorem 10 & \file{Supply.window\_count}, \file{supply}, \file{promise} & \file{lean-mathlib}: \file{Supply}\\
-Periodic events & \file{Supply.timed\_periodic} & \file{lean-mathlib}: \file{Supply}\\
+Theorem 1 & Theorem 4 & \file{Continuous4.theorem4} & \file{lean-mathlib}: \file{Theorem4}\\
+Consequences 1--4 & Corollaries 1--4 & \file{Continuous4.corollary1} to \file{corollary4} & \file{lean-mathlib}: \file{Corollaries}\\
+Proposition 2 & Proposition 5 & \file{Continuous4.proposition5} & \file{lean-mathlib}: \file{Theorem4}\\
+Theorem 3 & Theorem 4E & \file{theorem4E} & \file{lean}: \file{Theorem4E}\\
+\quad simple case & Theorem 4D & \file{theorem4} & \file{lean}: \file{Theorem4}\\
+\quad for every $v$ & --- & \file{theorem4E\_visible} & \file{lean}: \file{Visibility}\\
+Proposition 4 & Proposition 6 & \file{Clocked.proposition6} & \file{lean-mathlib}: \file{Proposition6}\\
+Lemma 5 & Lemma 7 & \file{lemma7} & \file{lean}: \file{Theorem4E}\\
+Theorem 6 & Theorem 4F & \file{theorem4F\_1} to \file{theorem4F\_4} & \file{lean}: \file{Theorem4F}\\
+Corollary 7 & --- & none; read from Theorem 6 & ---\\
+Theorem 8 & Theorem 7 & \file{theorem7} & \file{lean}: \file{Lateness}\\
+Theorem 9 & Theorem 8 & \file{theorem8} & \file{lean}: \file{Lateness}\\
+Theorem 10 & Theorem 9 & \file{Sizing.theorem9}, \file{\_least}, \file{\_excess}, \file{\_recursion} & \file{lean-mathlib}: \file{Sizing}\\
+Theorem 11 & Theorem 10 & \file{Supply.supply}, \file{promise} & \file{lean-mathlib}: \file{Supply}\\
+Lemma 12 & --- & \file{Supply.timed\_periodic} & \file{lean-mathlib}: \file{Supply}\\
 \bottomrule
 \end{tabularx}
 \end{table}
